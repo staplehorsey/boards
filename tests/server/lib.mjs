@@ -112,3 +112,40 @@ export async function openSettings(page, command = 'Workspace settings') {
   await dialog.waitFor();
   return dialog;
 }
+
+// Picks an option of the original's select (common.select: a field with
+// role listbox, opening a menu of role option buttons), as Playwright's
+// selectOption does for a native one: `option` is the option's value, or
+// {label}, or {index}. `field` is the field (e.g. getByLabel('Role')).
+export async function choose(field, option) {
+  const page = field.page();
+  await field.click();
+  const options = page.locator('[role=option]');
+  await options.first().waitFor();
+  if (option && typeof option === 'object' && 'index' in option) await options.nth(option.index).click();
+  else if (option && typeof option === 'object' && 'label' in option) await options.filter({hasText: option.label}).first().click();
+  else await page.locator(`[role=option][data-value="${String(option).replace(/"/g, '\\"')}"]`).first().click();
+  await options.first().waitFor({state: 'detached'});
+}
+
+// The value of the original's select (its field's data-value), as inputValue() reads a native one's.
+export const chosen = field => field.getAttribute('data-value');
+
+// The labels of the original's select's options, in order (its menu opens and closes again).
+export async function optionLabels(field) {
+  const page = field.page();
+  await field.click();
+  const options = page.locator('[role=option]');
+  await options.first().waitFor();
+  const labels = await options.allInnerTexts();
+  await page.keyboard.press('Escape');
+  await options.first().waitFor({state: 'detached'});
+  return labels;
+}
+
+// Leaves the settings page by its back link, as the original's settings (a page, not a dialog) take no Escape.
+export async function closeSettings(page) {
+  const settings = page.getByRole('dialog', {name: 'Workspace settings'});
+  await settings.getByRole('button', {name: 'Back to workspace'}).click();
+  await settings.waitFor({state: 'detached'});
+}

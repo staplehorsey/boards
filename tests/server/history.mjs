@@ -90,9 +90,9 @@ await run('history', async browser => {
   await step('the time machine loads the log and steps through the changes', async () => {
     await page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
     await page.locator('[aria-label="Time machine"]').click();
-    await page.locator('[data-wc="history-timeline"] button').first().waitFor();
-    const prev = page.locator('[aria-label="Previous change"]');
-    const next = page.locator('[aria-label="Next change"]');
+    await page.locator('[data-wc="history-timeline"] [data-wc="history-segment"]').first().waitFor();
+    const prev = page.locator('[aria-label="Previous step"]');
+    const next = page.locator('[aria-label="Next step"]');
     assert.equal(await next.isDisabled(), true, 'the newest change is selected');
     let steps = 0;
     while (steps < 50) {

@@ -13,6 +13,8 @@
             [onboarding.tour.state :as onboarding]
             [reagent.core :as r]
             [reagent.dom.client :as rdc]
+            [ai.chat.state]
+            [debug.sidebar.state]
             [uni.flow :as flow]))
 
 (def ^:private seen-key "boards.tour.seen")
@@ -91,9 +93,15 @@
 (def ^:private gap 12)
 
 (defn- card-position
-  "Where the card goes for anchor rect `r` on `side`, kept on screen."
+  "Where the card goes for anchor rect `r` on `side`, kept on screen and off
+  the side panels."
   [^js r side]
-  (let [w js/window.innerWidth
+  ;; The side panels (the agent, the debug sidebar) take the right of the window: the card
+  ;; stays left of them, over the board it points into.
+  (let [db @flow/app-db
+        w (- js/window.innerWidth
+             (or (flow/sub db :ai.chat.state/current-sidebar-width) 0)
+             (or (flow/sub db :debug.sidebar.state/current-sidebar-width) 0))
         h js/window.innerHeight
         clamp (fn [v lo hi] (max lo (min v hi)))
         [left top] (if-not r

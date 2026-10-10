@@ -2,6 +2,7 @@
   "Entry point. `boot` loads the saved library and starts the app."
   (:require [oauth.state]
             [oauth.views]
+            [workspace.settings.state]
             [account.state.events]
             [icon.state :as icon-state]
             [app.api :as api]
@@ -99,6 +100,7 @@
   (content-size/watch-viewport-size!)
   (load-workspace-data!)
   (flow/dispatch :notifications.state/start)
+  (flow/dispatch :workspace.settings.state/start)
   ;; /oauth: an app asks to connect (oauth.state).
   (flow/dispatch :oauth.state/start)
   (server/watch-client-state!)

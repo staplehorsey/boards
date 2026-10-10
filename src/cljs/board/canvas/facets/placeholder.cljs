@@ -4,6 +4,7 @@
   (:require [board.canvas.draw :as draw]
             [board.canvas.facet :as facet]
             [board.canvas.facets.objects :as objects]
+            [board.history.state]
             [board.placeholder.state]
             [reagent.core :as r]
             [uni.flow :refer [<sub]]))
@@ -19,7 +20,9 @@
     (facet/track! f :placeholder
                   (fn []
                     @dirty
-                    (let [object (<sub :board.placeholder.state/visible-placeholder-object-in vk)]
+                    ;; In history mode the board's own layer, the placeholder's, is hidden (yYh).
+                    (let [object (when-not (<sub :board.history.state/hide-live-objects? (:pane-id vk))
+                                   (<sub :board.placeholder.state/visible-placeholder-object-in vk))]
                       (when (and @drawn (not= (:item-id object) (:item-id @drawn)))
                         (objects/remove-object-sprite! sprite-layer @drawn)
                         (reset! drawn nil))

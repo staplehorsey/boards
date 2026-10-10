@@ -4,44 +4,54 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Platform admin</title>
+<!-- The app's own fonts and stylesheet: the page is drawn with the original's theme tokens. -->
+<style>@layer theme,base,components,variants;</style>
+<link rel="stylesheet" href="/s/css/fonts.min_0e4a678dc96c27a92828a6728183459c.css">
+<link rel="stylesheet" href="/s/css/bundle.min_606de02d69b065c57278f77c2b243cf7.css">
 <script>
-  // The color mode the app last put in effect (its whicme cookie), else the system's.
-  (() => { const m = document.cookie.match(/(?:^|; )whicme=(dark|light)/); if (m) document.documentElement.dataset.mode = m[1]; })();
+  // The color mode the app last put in effect (its whicme cookie), else the system's: the
+  // stylesheet's theme class on <html>, as color-mode.views puts it (whimsy is the light mode).
+  (() => {
+    const m = document.cookie.match(/(?:^|; )whicme=(dark|light)/);
+    const dark = m ? m[1] === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.className = dark ? 'us-theme-dark-eddd5437' : 'us-theme-whimsy-9711fd03';
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+  })();
 </script>
 <style>
-  /* The app's theme tokens, light and dark (the accent: fg-theme-blue-strong, readable on both). */
-  :root { --bg: oklch(98% .0025 248); --card: oklch(100% 0 248); --fg: oklch(33% .029558 248); --muted: oklch(40% .0333 248); --line: oklab(33.3569% -.0314753 -.0921803 / .18); --accent: oklch(50% .1399 249); --accent-fg: #fff;
-          --warn-bg: #fdecea; --warn-fg: #9b1c14; --ok-bg: #e7f5ec; --ok-fg: #1e6b38; --chip: oklch(95% .006915 248); }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-mode=light]) { --bg: oklch(20% .0201 248); --card: oklch(25% .023373 248); --fg: oklch(100% 0 248); --muted: oklch(80% .0227 248); --line: oklab(59.5975% -.00547093 -.0111042 / .5); --accent: oklch(70% .1154 249); --accent-fg: oklch(20% .0201 248);
-            --warn-bg: #3a1a17; --warn-fg: #ffb4ab; --ok-bg: #183022; --ok-fg: #8fd8a8; --chip: oklch(33% .029558 248); }
-  }
-  :root[data-mode=dark] { --bg: oklch(20% .0201 248); --card: oklch(25% .023373 248); --fg: oklch(100% 0 248); --muted: oklch(80% .0227 248); --line: oklab(59.5975% -.00547093 -.0111042 / .5); --accent: oklch(70% .1154 249); --accent-fg: oklch(20% .0201 248);
-          --warn-bg: #3a1a17; --warn-fg: #ffb4ab; --ok-bg: #183022; --ok-fg: #8fd8a8; --chip: oklch(33% .029558 248); }
+  /* The theme's tokens under the page's own names: the canvas, a panel, the base and subtle text,
+     the subtle border, the primary button, the danger and green accents. */
+  :root { --bg: var(--us-bg-canvas-fb2bc175); --card: var(--us-bg-panel-de7da6f4); --fg: var(--us-fg-base-3a2db074);
+          --muted: var(--us-fg-subtle-ec02c4a4); --line: var(--us-border-subtle-7ef9e9b5);
+          --accent: var(--us-bg-button-primary-00bc9b05); --accent-fg: var(--us-fg-on-color-31249f46);
+          --warn-bg: var(--us-bg-danger-subtle-c54bb0c3); --warn-fg: var(--us-fg-accent-danger-b6a01cf0);
+          --ok-bg: var(--us-bg-subtle-2de10dc3); --ok-fg: var(--us-fg-accent-green-86c68edc); --chip: var(--us-bg-subtle-2de10dc3);
+          --shadow: var(--us-shadow-subtlest-267b6aa3); }
+  html, body { height: auto; overflow: auto; }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 Dinsical, system-ui, sans-serif; }
   header { display: flex; align-items: center; gap: 16px; padding: 16px; border-bottom: 1px solid var(--line); background: var(--card); flex-wrap: wrap; }
-  header h1 { font-size: 18px; margin: 0; flex: 1; }
-  header a { color: var(--accent); }
+  header h1 { font-size: 24px; font-weight: 700; line-height: 1.2; margin: 0; flex: 1; }
+  header a, .filters a { color: var(--us-fg-theme-blue-strong-0dedcb5f); }
   main { padding: 16px; max-width: 1200px; margin: 0 auto; }
   .stats { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
-  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; min-width: 120px; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); padding: 10px 14px; min-width: 120px; }
   .stat b { display: block; font-size: 20px; }
   .stat span { color: var(--muted); font-size: 12px; }
-  input[type=search] { width: 100%; max-width: 360px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: inherit; font: inherit; margin-bottom: 12px; }
-  .table { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+  input[type=search] { width: 100%; max-width: 360px; padding: 8px 10px; border: 0; border-radius: 4px; background: var(--us-bg-input-rest-67872a41); box-shadow: var(--shadow); color: inherit; font: inherit; margin-bottom: 12px; }
+  .table { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); }
   table { border-collapse: collapse; width: 100%; min-width: 860px; }
   th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  th { font-size: 11px; letter-spacing: .88px; text-transform: uppercase; color: var(--muted); font-weight: 700; }
   tr:last-child td { border-bottom: 0; }
   .muted { color: var(--muted); font-size: 12px; }
   .chip { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--chip); font-size: 12px; margin-right: 4px; }
   .chip.warn { background: var(--warn-bg); color: var(--warn-fg); }
   .chip.ok { background: var(--ok-bg); color: var(--ok-fg); }
-  select, button { font: inherit; padding: 5px 9px; border-radius: 7px; border: 1px solid var(--line); background: var(--card); color: inherit; cursor: pointer; }
+  select, button { font: inherit; font-weight: 500; padding: 5px 9px; border-radius: 4px; border: 1px solid var(--line); background: var(--card); color: inherit; cursor: pointer; }
   button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
   .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-  .error { color: var(--warn-fg); background: var(--warn-bg); padding: 8px 12px; border-radius: 8px; margin-bottom: 12px; }
+  .error { color: var(--warn-fg); background: var(--warn-bg); padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; }
   [hidden] { display: none !important; }
   nav.tabs { display: flex; gap: 4px; margin-bottom: 16px; }
   nav.tabs button[aria-selected=true] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
@@ -49,13 +59,13 @@
   tr.report { cursor: pointer; }
   tr.report:hover td, tr.report[aria-selected=true] td { background: var(--chip); }
   .excerpt { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .detail { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-top: 16px; }
+  .detail { background: var(--card); border: 1px solid var(--line); border-radius: 6px; box-shadow: var(--shadow); padding: 16px; margin-top: 16px; }
   .detail h2 { font-size: 16px; margin: 0 0 8px; }
-  .detail pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); padding: 10px; border-radius: 8px; font: 13px/1.45 ui-monospace, monospace; margin: 6px 0 12px; }
+  .detail pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); padding: 10px; border-radius: 4px; font: 13px/1.45 ui-monospace, monospace; margin: 6px 0 12px; }
   .detail dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0 0 12px; }
   .detail dt { color: var(--muted); font-size: 12px; }
   .detail dd { margin: 0; word-break: break-word; }
-  .detail textarea { width: 100%; min-height: 60px; font: inherit; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: inherit; }
+  .detail textarea { width: 100%; min-height: 60px; font: inherit; padding: 8px; border-radius: 4px; border: 0; background: var(--us-bg-input-rest-67872a41); box-shadow: var(--shadow); color: inherit; }
 </style>
 </head>
 <body>

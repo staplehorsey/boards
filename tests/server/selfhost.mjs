@@ -5,7 +5,7 @@
 //   MODE=selfhost BIND=127.0.0.1:8852 scripts/dev-server.sh
 //   BOARDS_URL=http://localhost:8852 node tests/server/selfhost.mjs
 import {BASE, RUN, assert, boardWrite, join, rejects, run, step, user} from './lib-api.mjs';
-import {launchBrowser, login, openSettings} from './lib.mjs';
+import {launchBrowser, login, openSettings, closeSettings} from './lib.mjs';
 import {sharedSection, sticky} from './audit-lib.mjs';
 
 await run('self-hosted', async () => {
@@ -75,9 +75,9 @@ await run('self-hosted', async () => {
       const {page} = await login(browser, 'HostCat');
       const dialog = await openSettings(page);
       const text = await dialog.textContent();
-      for (const tab of ['Members', 'Teams', 'Sign-in', 'Domains']) assert.ok(text.includes(tab), `the ${tab} tab: ${text.slice(0, 400)}`);
+      for (const tab of ['People', 'Teams', 'Sign-in', 'Domains']) assert.ok(text.includes(tab), `the ${tab} tab: ${text.slice(0, 400)}`);
       for (const tab of ['Billing', 'Usage']) assert.ok(!text.includes(tab), `no ${tab} tab: ${text.slice(0, 400)}`);
-      await page.keyboard.press('Escape');
+      await closeSettings(page);
       await page.keyboard.press('Control+k');
       await page.waitForTimeout(300);
       await page.keyboard.type('Report an issue');
