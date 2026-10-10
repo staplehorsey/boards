@@ -61,7 +61,7 @@
    :voting {:title "Voting"
             :body "Voting sessions count other people's votes, on a Boards server."}
    :ai {:title "AI agents and MCP"
-        :body "Agents such as Claude edit your boards through a Boards server's MCP endpoint, with an API token from its Settings → Developers. AI ideas on mind maps run there too."}
+        :body "The Boards agent and AI ideas on mind maps run on a Boards server: with the server's AI key, or one you bring (its Settings → My AI). Agents such as Claude edit your boards through its MCP endpoint, with an API token from Settings → Developers."}
    :history {:title "History"
              :body "A Boards server keeps every change to a board, and its time machine steps through them."}})
 

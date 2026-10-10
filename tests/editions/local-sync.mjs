@@ -77,6 +77,13 @@ try {
     await page.keyboard.press('Escape');
   });
 
+  await step('the agent\'s sparkle says the agent needs a server, or a key brought to one', async () => {
+    await page.locator('[data-wc="agent-button"]').first().click();
+    await page.waitForSelector('[data-wc="server-prompt-dialog"]');
+    assert.match(await page.locator('[data-wc="server-prompt-dialog"]').textContent(), /AI agents and MCP.*one you bring/);
+    await page.keyboard.press('Escape');
+  });
+
   await step('the time machine says history needs a server', async () => {
     await page.locator('[aria-description="Time machine"]').first().click();
     await page.waitForSelector('[data-wc="server-prompt-dialog"]');
