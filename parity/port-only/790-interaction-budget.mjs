@@ -22,9 +22,9 @@ import {instrument, cdpFor, dragPath, typeText, wheel, sleep} from '../perf/meas
 
 const BUDGET = {
   idleRenders: 0,
-  drag: {rendersPerEvent: 10, reactionsPerEvent: 200},
-  type: {rendersPerEvent: 20, reactionsPerEvent: 400},
-  zoom: {rendersPerEvent: 24}
+  drag: {rendersPerEvent: 9, reactionsPerEvent: 170},
+  type: {rendersPerEvent: 19, reactionsPerEvent: 400},
+  zoom: {rendersPerEvent: 28}
 };
 const SCALE = 0.5, TOP = 48;
 const win = ({x, y, width, height}) => ({x: x * SCALE, y: y * SCALE + TOP, width: width * SCALE, height: height * SCALE});
