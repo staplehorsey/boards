@@ -60,6 +60,16 @@ export default {
   fixture: 'basic',
   async run({page, checkpoint, settle}) {
     const modes = ['dark', 'light', 'whimsy'];
+    // Pure Light is a regular choice of the command menu (the original hides it
+    // behind a feature flag), and picking it puts the light theme on <html>.
+    await page.mouse.move(900, 700);
+    await page.keyboard.press('ControlOrMeta+k');
+    await page.locator('[data-wc="command-menu"]').waitFor();
+    await page.keyboard.type('Pure Light color mode');
+    await page.locator('[data-wc="command-menu"]').getByText('Pure Light color mode', {exact: true}).waitFor();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(cls => document.documentElement.classList.contains(cls), THEME.light);
+    await settle();
     // System follows the OS: dark, or whimsy when it is light, as it changes.
     await page.evaluate(() => window.__parity.dispatch('color-mode.state/set-color-mode', ':system'));
     for (const [scheme, cls] of [['dark', THEME.dark], ['light', THEME.whimsy], ['dark', THEME.dark]]) {
