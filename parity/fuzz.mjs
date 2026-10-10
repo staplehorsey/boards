@@ -254,7 +254,7 @@ async function openSession(browser, seed, {target = TARGET, user} = {}) {
     await ctx.addInitScript(initScript, {seed, salted: !!SERVER, fixture: SERVER ? null : fixture});
     const page = await ctx.newPage();
     page.setDefaultTimeout(4000);
-    page.on('pageerror', e => session.errors.push({kind: 'pageerror', client: name, message: String(e.message).split('\n')[0]}));
+    page.on('pageerror', e => session.errors.push({kind: 'pageerror', client: name, message: String(e.message).split('\n')[0], details: String(e.stack || '').split('\n').slice(1, 6).join(' | ')}));
     page.on('console', m => {
       if (m.type() !== 'error') return;
       const text = m.text();
