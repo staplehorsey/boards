@@ -13,6 +13,8 @@
             [board.multiplayer.state :as mp]
             [board.hover.views :as hover]
             [board.object.state.moving]
+            [board.object.state.transient :as transient]
+            [board.multiplayer.smooth :as smooth]
             [red.color :as colors]
             [board.selection.state]
             [board.table.model :as table-model]
@@ -37,29 +39,77 @@
     (set! (.-font ctx) label-font)
     (js/Math.ceil (.-width (.measureText ctx text)))))
 
+;; ---------------------------------------------------------------------------
+;; Drawn every frame: others' cursors and the rects they drag to select move
+;; with their smoothed pointer (board.multiplayer.smooth), set on the elements
+;; directly rather than rendered (a render a frame for each would be the
+;; board's whole cursor layer). The original draws each pointer where its
+;; last message put it (Mbh, no transition but the fade).
+
+(defonce ^:private cursor-els
+  ;; connection -> #js {:el the cursor's group, :pos its pos as rendered}
+  (js/Map.))
+(defonce ^:private rect-els
+  ;; connection -> #js {:el the selection rect, :origin, :pos}
+  (js/Map.))
+
+(defn- pointer-at
+  "Where `connection`'s pointer is drawn at `at`: smoothed, else as heard."
+  [connection heard at]
+  (if-let [[x y] (smooth/value connection :pos at)] {:x x :y y} heard))
+
+(defn- set-translate! [^js el {:keys [x y]}]
+  (when (and (number? x) (number? y))
+    (.setAttribute el "transform" (str "translate(" x " " y ")"))))
+
+(defn- set-rect! [^js el {ox :x oy :y} {:keys [x y]}]
+  (when (and (number? x) (number? y))
+    (.setAttribute el "x" (min ox x))
+    (.setAttribute el "y" (min oy y))
+    (.setAttribute el "width" (js/Math.abs (- x ox)))
+    (.setAttribute el "height" (js/Math.abs (- y oy)))))
+
+(defn- draw-pointers
+  "Puts the cursors and selection rects where the pointers are drawn now;
+  truthy while one still moves."
+  [at]
+  (.forEach cursor-els (fn [^js c connection] (when (.-pos c) (set-translate! (.-el c) (pointer-at connection (.-pos c) at)))))
+  (.forEach rect-els (fn [^js c connection] (set-rect! (.-el c) (.-origin c) (pointer-at connection (.-pos c) at))))
+  (smooth/any-moving? :pos at))
+
+(defonce ^:private pointer-drawer (smooth/on-frame! ::pointers draw-pointers))
+
 (defn- cursor
   "One person's pointer: the arrow and their name, kept the same size on
   screen at any zoom (`scale` is board units per pixel). It fades out where
   it was when the pointer leaves the board. Original: Mbh."
-  [_user _pos _scale]
-  (let [last-pos (r/atom nil)]
-    (fn [{:keys [name color]} pos scale]
+  [connection _user _pos _scale]
+  (let [last-pos (atom nil)
+        ref (fn [^js el]
+              (if el
+                (let [pos @last-pos]
+                  (.set cursor-els connection #js {:el el :pos pos})
+                  (set-translate! el (pointer-at connection pos (smooth/now)))
+                  (smooth/kick!))
+                (.delete cursor-els connection)))]
+    (fn [connection {:keys [name color]} pos scale]
       (let [shown (or pos @last-pos)
             label (or (not-empty name) "Someone")
             width (text-width label)
             w (+ 16 width)]
         (reset! last-pos shown)
+        (some-> (.get cursor-els connection) (aset "pos" pos))
+        (smooth/kick!)
         (when shown
-          [:svg {:x (:x shown) :y (:y shown) :width (* scale w) :height (* scale 29)
-                 :view-box (str "0 0 " w " 29") :opacity (if pos 1 0)
-                 :style {:transition "opacity .2s, x .05s linear, y .05s linear" :overflow :visible}
-                 :data-collaborator label}
-           [:path {:d "M.514 1.663L2.36 12.666c.148.882 1.286 1.134 1.803.418l2.893-4.007s0 0 0 0L11.8 7.588c.85-.266.956-1.428.159-1.837L1.963.612C1.239.24.376.842.514 1.662z"
-                   :stroke "#FFFFFF" :stroke-width 1 :fill color}]
-           [:rect {:x 9 :y 12 :width (+ width 7) :height 17 :rx 2 :ry 2 :fill color}]
-           [:text {:x 13 :y 24 :text-anchor :start :font-family "Dinsical, system-ui, sans-serif"
-                   :font-size 12 :font-weight 500 :fill "#FFFFFF"}
-            label]])))))
+          [:g {:ref ref :opacity (if pos 1 0) :style {:transition "opacity .2s"} :data-collaborator label}
+           [:svg {:x 0 :y 0 :width (* scale w) :height (* scale 29)
+                  :view-box (str "0 0 " w " 29") :style {:overflow :visible}}
+            [:path {:d "M.514 1.663L2.36 12.666c.148.882 1.286 1.134 1.803.418l2.893-4.007s0 0 0 0L11.8 7.588c.85-.266.956-1.428.159-1.837L1.963.612C1.239.24.376.842.514 1.662z"
+                    :stroke "#FFFFFF" :stroke-width 1 :fill color}]
+            [:rect {:x 9 :y 12 :width (+ width 7) :height 17 :rx 2 :ry 2 :fill color}]
+            [:text {:x 13 :y 24 :text-anchor :start :font-family "Dinsical, system-ui, sans-serif"
+                    :font-size 12 :font-weight 500 :fill "#FFFFFF"}
+             label]]])))))
 
 (defn- outline
   "An object's outline in someone's color, `scale` board units to a pixel,
@@ -119,26 +169,37 @@
                   :font-size 12 :font-weight 500 :fill "#FFFFFF"}
            label]]]))))
 
+(defn- moved-outline
+  "The outline of object `id` someone is dragging, where it is drawn (its
+  render copy, which their move moves every frame)."
+  [file-id id color scale]
+  (when-let [object (<sub ::transient/object file-id id)]
+    (when-not (:deleted object)
+      [outline object color scale nil])))
+
 (defn- move-outlines
   "Outlines of the objects someone is dragging, where they have got them to.
   Original: Ybh with Xbh."
   [file-id {:keys [moving color]} scale]
   (when moving
     (into [:g]
-          (for [id (:ids moving)
-                :let [object (shown-object file-id id)]
-                :when object]
-            ^{:key (str id)} [outline object color scale (:delta moving)]))))
+          (for [id (:ids moving)]
+            ^{:key (str id)} [moved-outline file-id id color scale]))))
 
 (defn- selection-rect
   "The rect someone is dragging to select with: from where they began to
-  their pointer. Original: cch."
-  [{:keys [selection-rect pos color]} scale]
-  (when (and selection-rect pos)
-    (let [{ox :x oy :y} (:origin selection-rect)]
-      [:rect {:x (min ox (:x pos)) :y (min oy (:y pos))
-              :width (js/Math.abs (- (:x pos) ox)) :height (js/Math.abs (- (:y pos) oy))
-              :stroke-width scale :stroke color :fill (or (colors/with-alpha color 0.05) :none)}])))
+  their pointer (drawn with it, every frame). Original: cch."
+  [connection _user _scale]
+  (let [ref (fn [^js el] (if el (smooth/kick!) (.delete rect-els connection)))]
+    (fn [connection {:keys [selection-rect pos color]} scale]
+      (when (and selection-rect pos)
+        (let [origin (:origin selection-rect)
+              {:keys [x y]} (pointer-at connection pos (smooth/now))
+              {ox :x oy :y} origin]
+          [:rect {:ref (fn [el] (when el (.set rect-els connection #js {:el el :origin origin :pos pos})) (ref el))
+                  :x (min ox x) :y (min oy y)
+                  :width (js/Math.abs (- x ox)) :height (js/Math.abs (- y oy))
+                  :stroke-width scale :stroke color :fill (or (colors/with-alpha color 0.05) :none)}])))))
 
 (defn- object-overlays
   "What everyone else is doing to objects: what they have selected, edit and
@@ -157,7 +218,7 @@
      (for [[connection user] users]
        ^{:key (str "m" connection)} [move-outlines file-id user scale])
      (for [[connection user] users]
-       ^{:key (str "r" connection)} [selection-rect user scale])]))
+       ^{:key (str "r" connection)} [selection-rect connection user scale])]))
 
 (defn cursors
   "Everyone else's cursors, and what they do to objects. Original: fch and ech."
@@ -170,7 +231,7 @@
        (when-not (<sub ::mp-api/force-hide-object-overlays? vk)
          [object-overlays file-id users scale])
        (for [[connection user] users]
-         ^{:key connection} [cursor user (:pos user) scale])])))
+         ^{:key connection} [cursor connection user (:pos user) scale])])))
 
 (defn- pointer-notifier
   "Tells the local presence where the pointer is, on every render (as the
@@ -196,14 +257,37 @@
         view (:view user)
         zoom (<sub ::viewport/zoom vk)
         offset (<sub ::viewport/stage-offset vk)
-        applied (react/use-ref nil)]
-    ;; The followed view changed: go there.
+        applied (react/use-ref nil)
+        go! (fn [rect]
+              (flow/dispatch-sync ::viewport/zoom-to-rect vk rect :no-pad? true :following? true)
+              (set! (.-current applied) {:zoom (flow/sub @flow/app-db ::viewport/zoom vk)
+                                         :offset (flow/sub @flow/app-db ::viewport/stage-offset vk)}))]
+    ;; Following: this view goes where the followed one is drawn (smoothed, as their pointer
+    ;; is: board.multiplayer.smooth), every frame while it moves; at once when it starts.
+    (react/use-effect
+     (fn []
+       (if-not connection
+         js/undefined
+         (let [shown (atom nil)
+               k [::follow (str file-id)]]
+           (smooth/on-frame! k (fn [at]
+                                 (when-let [[x y w h] (smooth/value connection :view at)]
+                                   (let [rect {:x x :y y :width w :height h}]
+                                     (when (and (.-current applied) (not= rect @shown) (pos? w) (pos? h))
+                                       (reset! shown rect)
+                                       (go! rect))))
+                                 (smooth/moving? connection :view at)))
+           (fn [] (smooth/on-frame! k nil)))))
+     #js [connection])
+    ;; The followed view changed (or following began): go there.
     (react/use-effect
      (fn []
        (when (and connection view)
-         (flow/dispatch-sync ::viewport/zoom-to-rect vk view :no-pad? true :following? true)
-         (set! (.-current applied) {:zoom (flow/sub @flow/app-db ::viewport/zoom vk)
-                                    :offset (flow/sub @flow/app-db ::viewport/stage-offset vk)}))
+         (if (.-current applied)
+           (smooth/kick!)
+           (go! (or (when-let [[x y w h] (smooth/value connection :view)]
+                      (when (and (pos? w) (pos? h)) {:x x :y y :width w :height h}))
+                    view))))
        js/undefined)
      #js [connection (pr-str view)])
     ;; The followed person left.
@@ -215,7 +299,10 @@
     ;; This view was moved by hand.
     (react/use-effect
      (fn []
-       (let [{z :zoom o :offset} (.-current applied)]
+       ;; (Compared with the view now, not as rendered: following may have moved it again since.)
+       (let [{z :zoom o :offset} (.-current applied)
+             zoom (flow/sub @flow/app-db ::viewport/zoom vk)
+             offset (flow/sub @flow/app-db ::viewport/stage-offset vk)]
          (when (and connection z (or (not= z zoom) (not= o offset)))
            (set! (.-current applied) nil)
            (flow/dispatch ::mp/unfollow file-id)))

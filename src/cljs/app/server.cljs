@@ -11,6 +11,7 @@
             [board.multiplayer.state]
             [items.model :as model]
             [items.realtime.state :as realtime]
+            [board.multiplayer.smooth :as smooth]
             [items.state :as items]
             [items.state.select]
             [items.url]
@@ -291,6 +292,8 @@
              ;; The object whose text is being edited here, if any.
              :editing (fn [] (some-> (flow/sub @flow/app-db :board.input.state/input-object-id) str))
              :openRooms (fn [] (clj->js (vec (realtime/open-rooms))))
+             ;; How others' motion is played back here (board.multiplayer.smooth).
+             :smoothing (fn [] (clj->js (smooth/clocks-now)))
              :dropConnection realtime/drop-connection!
              :workspaceId (fn [] (str (:active-workspace-id @flow/app-db)))
              :selectedId (fn [] (str (:items.state.select/selected-item-id @flow/app-db)))

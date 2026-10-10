@@ -10,14 +10,12 @@
 //
 // Needs a server (BOARDS_URL, default http://localhost:8911) with DEV_AUTH=1.
 //
-// The link: every client reaches the server through a TCP proxy of its own
+// The link: every client's live socket reaches the server through a TCP proxy of its own
 // (`linkProxy`) that delays each chunk by half the profile's round trip plus
 // random jitter, in order (a late chunk holds back those behind it, as TCP
 // does), and stalls now and then for a burst (everything held, then let go at
-// once: a Wi-Fi hiccup). Chrome's CDP network emulation (Network.
-// emulateNetworkConditions) adds a fixed latency to requests but neither
-// jitter nor bursts, and not to WebSocket frames once open; the proxy does
-// all three to the socket, which is what presence travels on.
+// once: a Wi-Fi hiccup). Chrome's CDP network emulation (Network.emulateNetworkConditions)
+// has a fixed latency but neither jitter nor bursts; the page itself loads directly.
 //
 // Measured per watcher and phase (cursor, drag, drop):
 // - lag: the delay d that best fits the drawn path to the true one
@@ -27,7 +25,7 @@
 // - stall: of the frames in which the true path (at t - d) moved, the share in
 //   which the drawn position didn't (frozen frames);
 // - tele: teleports, frames in which the drawn position jumped more than
-//   max(24 px, 3x what the true path moved in the same time);
+//   max(24 px, 3x the fastest the true path went within 150 ms, over the frame);
 // - jerk: the RMS of the second difference of the drawn position per frame
 //   (px/frame²; the true path's own is given as `jerk0`);
 // - after the drop: how far the note strays from where it lands (`drop.max`)
@@ -141,6 +139,14 @@ async function client(name, port, {path: p = '/', anonymous = false} = {}) {
   const browser = await launchBrowser();
   const ctx = await browser.newContext({viewport: {width: 1300, height: 860}});
   await ctx.addInitScript(recorder);
+  // The live socket (what presence travels on) goes through the emulated link; the page loads directly.
+  await ctx.addInitScript(port => {
+    const W = window.WebSocket;
+    const L = function (url, protocols) { return new W(String(url).replace(/\/\/localhost:\d+/, `//localhost:${port}`), protocols); };
+    L.prototype = W.prototype;
+    Object.assign(L, {CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3});
+    window.WebSocket = L;
+  }, port);
   const page = await ctx.newPage();
   page.on('pageerror', e => console.log(`[${name}] pageerror:`, e.message));
   const cdp = await ctx.newCDPSession(page);
@@ -148,7 +154,7 @@ async function client(name, port, {path: p = '/', anonymous = false} = {}) {
   const bytes = {in: 0, out: 0, framesIn: 0, framesOut: 0};
   cdp.on('Network.webSocketFrameReceived', e => { bytes.in += e.response.payloadData.length; bytes.framesIn++; });
   cdp.on('Network.webSocketFrameSent', e => { bytes.out += e.response.payloadData.length; bytes.framesOut++; });
-  const base = `http://localhost:${port}`;
+  const base = BASE;
   if (anonymous) await page.goto(base + p);
   else await page.goto(`${base}/auth/dev-login?email=${encodeURIComponent(email(name))}&name=${encodeURIComponent(name)}&next=${encodeURIComponent(p)}`);
   await page.waitForFunction(() => window.__boards?.connected(), null, {timeout: 60000});
@@ -215,6 +221,17 @@ function at(truth, t) {
   return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
 }
 
+// The fastest the true path goes (px/ms) within 150 ms of `t` (over 50 ms steps:
+// the true path is sampled at the editor's frames).
+function fastest(truth, t) {
+  let v = 0;
+  for (let s = t - 150; s < t + 150; s += 25) {
+    const a = at(truth, s - 25), b = at(truth, s + 25);
+    if (a && b) v = Math.max(v, dist(a, b) / 50);
+  }
+  return v;
+}
+
 // truth, drawn: [[t, [x, y]]]
 function score(truth, drawn) {
   if (drawn.length < 10 || truth.length < 10) return null;
@@ -237,7 +254,7 @@ function score(truth, drawn) {
     if (q0 && q1) {
       const tstep = dist(q0, q1);
       if (tstep > 0.5) { moving++; if (step < 0.05) stall++; }
-      if (step > Math.max(24, 3 * tstep)) tele++;
+      if (step > Math.max(24, 3 * fastest(truth, t1 - best.d) * Math.max(t1 - t0, 1000 / 60))) tele++;
       if (i >= 2) {
         const q00 = at(truth, drawn[i - 2][0] - best.d);
         if (q00) acc0.push(Math.hypot(q1[0] - 2 * q0[0] + q00[0], q1[1] - 2 * q0[1] + q00[1]));
@@ -250,17 +267,23 @@ function score(truth, drawn) {
           tele, jerk: r1(Math.sqrt(mean(acc.map(a => a * a)))), jerk0: r1(Math.sqrt(mean(acc0.map(a => a * a)))), frames: drawn.length};
 }
 
-// After the drop: how far from where it lands the note strays, and when it last moves.
-function dropScore(drawn, landed, from) {
+// After the drop (from the mouse-up on, the drawn path `lag` behind): jumps (more than
+// max(24 px, 3x the fastest the true path went then, over the frame)); how far from where
+// the note lands it is once the playback has reached the drop (`max`: a snap back, an
+// overshoot); and when it last moves.
+function dropScore(drawn, truth, landed, from, lag) {
   const out = drawn.filter(([t]) => t >= from);
   if (!out.length || !landed) return null;
-  let max = 0, lastMove = from;
+  let max = 0, lastMove = from, tele = 0;
   for (let i = 0; i < out.length; i++) {
-    max = Math.max(max, dist(out[i][1], landed));
-    if (i && dist(out[i][1], out[i - 1][1]) > 0.05) lastMove = out[i][0];
+    const [t, p] = out[i];
+    if (t >= from + lag + 100) max = Math.max(max, dist(p, landed));
+    if (i) {
+      const step = dist(p, out[i - 1][1]);
+      if (step > 0.05) lastMove = t;
+      if (step > Math.max(24, 3 * fastest(truth, t - lag) * Math.max(t - out[i - 1][0], 1000 / 60))) tele++;
+    }
   }
-  let tele = 0;
-  for (let i = 1; i < out.length; i++) if (dist(out[i][1], out[i - 1][1]) > 24) tele++;
   return {max: r1(max), settle: Math.round(lastMove - from), tele};
 }
 
@@ -346,6 +369,7 @@ async function runProfile(key) {
     if (Math.abs(target.x - local[0]) < 1 && Math.abs(target.y - local[1]) < 1) break;
   }
   await page.mouse.move(screen.x, screen.y);
+  console.log(`grab at screen ${Math.round(screen.x)},${Math.round(screen.y)} for board ${target.x},${target.y}`);
   await sleep(300);
   await on(true);
   await page.mouse.down();
@@ -355,7 +379,9 @@ async function runProfile(key) {
   await sleep(2500);
   await on(false);
   const drag = await take();
+  const buffers = await Promise.all(watchers.map(w => w.page.evaluate(() => { const s = window.__boards.smoothing?.(); const d = s && Object.values(s).map(c => c.delay); return d && d.length ? Math.round(Math.max(...d)) : null; })));
   const truthObj = drag.Alice.s.filter(s => s[2]).map(([t, , obj]) => [t, obj]);
+  if (!truthObj.length || dist(truthObj[0][1], truthObj[truthObj.length - 1][1]) < 1) { console.log("the note did not move"); await page.screenshot({path: path.join(OUT, `nodrag-${key}.png`)}); }
   const landed = truthObj.length ? truthObj[truthObj.length - 1][1] : null;
   const secs = (Date.now() - tBytes) / 1000;
 
@@ -369,9 +395,11 @@ async function runProfile(key) {
     results[w.name] = {role: roles[w.name],
       cursor: score(truthCursor, drawnCursor),
       drag: score(truthObj.filter(([t]) => t <= tUp), during),
-      drop: dropScore(drawnObj, landed, tUp + 100),
+      drop: dropScore(drawnObj, truthObj, landed, tUp, (score(truthObj.filter(([t]) => t <= tUp), during) || {lag: 0}).lag),
       inBps: Math.round((w.bytes.in - bytes0[i + 1].in) / secs), outBps: Math.round((w.bytes.out - bytes0[i + 1].out) / secs),
-      framesInPerSec: r1((w.bytes.framesIn - bytes0[i + 1].framesIn) / secs)};
+      framesInPerSec: r1((w.bytes.framesIn - bytes0[i + 1].framesIn) / secs),
+      // The playback delay (jitter buffer) each watcher came to, when it has one.
+      buffer: buffers[i]};
     if (STRIP) {
       fs.mkdirSync(STRIP, {recursive: true});
       const file = path.join(STRIP, `${LABEL}-${key}-${w.name}.json`);
@@ -381,6 +409,23 @@ async function runProfile(key) {
   for (const c of all) await c.browser.close();
   for (const l of links) l.close();
   return results;
+}
+
+// --rescore <strip dir>: the measures again from the frames a run kept (--strip), e.g.
+// after a change of how they are measured.
+if (args.includes('--rescore')) {
+  const dir = opt('rescore');
+  for (const f of fs.readdirSync(dir).filter(f => f.startsWith(`${LABEL}-`)).sort()) {
+    const d = JSON.parse(fs.readFileSync(path.join(dir, f)));
+    const truthObj = d.truthObj.filter(([t]) => t <= d.tUp);
+    const s = (x) => x ? `lag ${x.lag} err ${x.err}/${x.err95} upd/s ${x.ups} stall ${x.stall}% tele ${x.tele} jerk ${x.jerk} (${x.jerk0})` : 'n/a';
+    const landed = d.truthObj.length ? d.truthObj[d.truthObj.length - 1][1] : null;
+    const drop = dropScore(d.drawnObj, d.truthObj, landed, d.tUp, (score(truthObj, d.drawnObj.filter(([t]) => t <= d.tUp + 200)) || {lag: 0}).lag);
+    console.log(f.replace('.json', '').padEnd(24), `cursor: ${s(score(d.truthCursor, d.drawnCursor))}`);
+    console.log(''.padEnd(24), `drag:   ${s(score(truthObj, d.drawnObj.filter(([t]) => t <= d.tUp + 200)))}`);
+    console.log(''.padEnd(24), `drop:   ${drop ? `max ${drop.max} settle ${drop.settle} ms tele ${drop.tele}` : 'n/a'}`);
+  }
+  process.exit(0);
 }
 
 const out = {label: LABEL, at: new Date().toISOString(), base: BASE, profiles: {}};
@@ -393,7 +438,7 @@ for (const key of profiles) {
     const f = s => s ? `lag ${s.lag} err ${s.err}/${s.err95} upd/s ${s.ups} stall ${s.stall}% tele ${s.tele} jerk ${s.jerk} (${s.jerk0})` : 'n/a';
     console.log(`${w.role.padEnd(8)} cursor: ${f(w.cursor)}`);
     console.log(`${''.padEnd(8)} drag:   ${f(w.drag)}`);
-    console.log(`${''.padEnd(8)} drop:   ${w.drop ? `max ${w.drop.max} settle ${w.drop.settle} ms tele ${w.drop.tele}` : 'n/a'}; in ${w.inBps} B/s (${w.framesInPerSec} frames/s), out ${w.outBps} B/s`);
+    console.log(`${''.padEnd(8)} drop:   ${w.drop ? `max ${w.drop.max} settle ${w.drop.settle} ms tele ${w.drop.tele}` : 'n/a'}; in ${w.inBps} B/s (${w.framesInPerSec} frames/s), out ${w.outBps} B/s; buffer ${w.buffer ?? "none"} ms`);
   }
 }
 fs.mkdirSync(OUT, {recursive: true});
