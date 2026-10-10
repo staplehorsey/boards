@@ -143,6 +143,10 @@ pub async fn check_writer(db: &PgPool, role: crate::workspaces::Role, user: Uuid
     Ok(())
 }
 
+/// How many writes are making their notifications now (group commit answers
+/// the writer first, commit.rs).
+pub static NOTIFYING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 /// Writes `items` into `workspace` as `user`, each at the next stag, and
 /// publishes them. Returns the stored items.
 pub async fn write(
@@ -400,10 +404,14 @@ impl Applied {
     /// Mentions, replies and assignments notify the people they name (a
     /// failure here doesn't fail the write, committed already). The items.
     pub(crate) async fn notify(self, db: &PgPool, hub: &Hub, workspace: Uuid, user: Uuid) -> Vec<Item> {
+        // (Counted: the writer may already have its answer, and the dev mail
+        // pass waits for these, mail.rs.)
+        NOTIFYING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let changes: Vec<(&Item, Option<&(String, bool)>)> = self.out.iter().zip(self.before.iter()).map(|(i, b)| (i, b.as_ref())).collect();
         if let Err(e) = crate::notifications::after_write(db, hub, workspace, user, &changes).await {
             eprintln!("notifications: {e}");
         }
+        NOTIFYING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         self.out
     }
 }
