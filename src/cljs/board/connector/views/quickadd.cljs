@@ -4,7 +4,8 @@
   it. Original: rMg with kMg, lMg, mMg (the button's place) and jMg (the
   button and its ghost); A1d with z1d, y1d, l1d (attaching the end);
   main.js:308835-308910, 232485-232624."
-  (:require [board.connector.model :as connector]
+  (:require [board.canvas.draw :as draw]
+            [board.connector.model :as connector]
             [board.connector.model.dangling :as dangling]
             [board.contextbar.state.frame :as frame]
             [board.movable.views.selection :as sel]
@@ -93,7 +94,7 @@
             [:g
              (when @hover?
                (let [ghost (quickadd/copy-object @flow/app-db attached (dangling/new-object-rect (get-in attached [:data :rect]) tip-pt q))]
-                 ^{:key "placeholder"} [:g (get-in ghost [:data :gfx])]))
+                 ^{:key "placeholder"} [:g (draw/dom-gfx ghost)]))
              [sel/overlay-button {:viewport-key vk
                                   :center center
                                   :icon :quickadd-first-20
