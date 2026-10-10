@@ -127,13 +127,21 @@
    [button-icon :close-16]])
 
 (defn prompt
-  "A modal card with a close button. Original: $W.v5 / bSe (aY with YAj)."
-  [{:keys [on-close labelledby class data-wc]} & children]
+  "A modal card with a close button. Original: $W.v5 / bSe (aY with YAj);
+  :centered? is bSe's own placement, :scrim-class its :container-class."
+  [{:keys [on-close labelledby class data-wc centered? scrim-class]} & children]
   [dialog/dialog {:on-close on-close :aria-labelledby labelledby
-                  :class (css :align-items :flex-start :padding-top "max(12vh,40px)")}
+                  :class (cx (if centered?
+                               ;; bSe as it is: 60px above and below, the card in the middle.
+                               (css :padding-block "60px")
+                               (css :align-items :flex-start :padding-top "max(12vh,40px)"))
+                             scrim-class)}
    (into [:div {:data-wc data-wc
-                :class (cx (css :background-color (v :bg-modal) :border-radius "6px" :flex-grow 1 :flex-shrink 0
-                                :flex-basis "0%" :margin "16px" :max-width "600px" :position :relative)
+                :class (cx (if centered?
+                             (css :background-color (v :bg-modal) :border-radius "6px" :margin :auto :position :relative
+                                  :box-shadow "0 10px 30px #0000004d")
+                             (css :background-color (v :bg-modal) :border-radius "6px" :flex-grow 1 :flex-shrink 0
+                                  :flex-basis "0%" :margin "16px" :max-width "600px" :position :relative))
                            class)}
           [close-button {:on-click on-close}]]
          children)])
