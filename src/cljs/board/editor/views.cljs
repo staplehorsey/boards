@@ -188,6 +188,38 @@
               (recur (- remaining len) node)))
           (if last-node [last-node (.-length (.-data last-node))] [block 0]))))))
 
+(defonce ^{:private true :doc "What is typed after an object is placed, before its editor has the
+  keyboard: {:id the object, :text the characters}. Placing ends on the release and the
+  editor mounts on the next render; keys typed in between would otherwise reach the board
+  (as shortcuts: the r of \"remote\" picks the rectangle). The editor types them in as it
+  takes the keyboard."}
+  early-keys (atom nil))
+
+(declare content-els)
+
+(defonce ^:private early-key-listener
+  (.addEventListener
+   js/window "keydown"
+   (fn [^js e]
+     (let [id (get-in @flow/app-db [:board.input.state/root :input-object-id])
+           active js/document.activeElement]
+       ;; (Only while the editor of the object is still to mount.)
+       (when (and id (not (contains? @content-els id)) (= 1 (count (.-key e))) (not (.-ctrlKey e)) (not (.-metaKey e)) (not (.-altKey e))
+                  (not (some-> active .-isContentEditable))
+                  (not (#{"INPUT" "TEXTAREA" "SELECT"} (some-> active .-tagName))))
+         (.preventDefault e)
+         (.stopImmediatePropagation e)
+         (swap! early-keys (fn [{pid :id text :text}] {:id id :text (str (when (= pid id) text) (.-key e))})))))
+   true))
+
+(defn- type-early-keys!
+  "Types what came before the editor of `object-id` had the keyboard, with `insert!`."
+  [object-id insert!]
+  (let [{:keys [id text]} @early-keys]
+    (when (= id object-id)
+      (reset! early-keys nil)
+      (when (seq text) (insert! text)))))
+
 (defn- place-caret!
   "Puts the DOM selection at `pos`: [block-id offset], or {:anchor :focus}."
   [^js content pos]
@@ -1810,6 +1842,14 @@
                          (flow/dispatch-sync ::input/insert-replacement-text! vk (:item-id object) a f text)
                          (caret-after! (.-current pending-caret)))))]
            (.addEventListener el "beforeinput" h)
+           ;; The editor has the keyboard (its mount took it) and takes input now: what was
+           ;; typed while it mounted goes in first.
+           (let [type! (fn [] (type-early-keys! (:item-id object)
+                                                (fn [text] (h #js {:inputType "insertText" :data text :preventDefault (fn [])}))))]
+             (if (= el js/document.activeElement)
+               (type!)
+               ;; (The mount puts the keyboard and the caret there in its own effect.)
+               (js/requestAnimationFrame #(when (= el js/document.activeElement) (type!)))))
            (doseq [e user-input-events] (.addEventListener el e unplace true))
            (.addEventListener el "mouseover" over)
            (.addEventListener el "mouseout" out)

@@ -7,7 +7,7 @@
 //
 //   BOARDS_URL=http://localhost:8903 node tests/server/creation-ui.mjs
 //   (ACK_DELAY=200 for writes answered late)
-import {assert, editing, login, run, step, tool, waitFor} from './lib.mjs';
+import {api, assert, editing, login, run, step, tool, waitFor} from './lib.mjs';
 
 const luminance = ([r, g, b]) => {
   const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
@@ -57,6 +57,38 @@ const CASES = [
 await run('creation-ui', async browser => {
   const {page} = await login(browser, 'Ada');
   await page.getByRole('button', {name: 'Close sidebar', exact: true}).click({timeout: 5000}).catch(() => {});
+
+  await step('a second person types into a sticky right as it is placed: no key is lost', async () => {
+    // Keys typed between the release that places it and its editor taking the keyboard go
+    // into the editor, not to the board as shortcuts (the r of "remote1" is the rectangle's).
+    const workspaceId = await page.evaluate(() => window.__boards.workspaceId());
+    const boardUrl = await page.evaluate(() => location.href);
+    const {['invite-url']: url} = await api(page, 'workspace.invite', {'workspace-id': workspaceId, email: `bea-${Date.now()}@test.dev`, role: 'member'});
+    const bea = await login(browser, 'Bea', new URL(url).pathname);
+    // A slow machine: the editor mounts a while after the release.
+    await (await bea.ctx.newCDPSession(bea.page)).send('Emulation.setCPUThrottlingRate', {rate: 6});
+    await bea.page.goto(boardUrl);
+    await bea.page.waitForFunction(() => window.__boards?.connected(), null, {timeout: 20000});
+    await bea.page.getByRole('button', {name: 'Close sidebar', exact: true}).click({timeout: 5000}).catch(() => {});
+    for (const [i, text] of ['remote1', 'right away'].entries()) {
+      await tool(bea.page, 'Sticky note');
+      await bea.page.mouse.click(300 + 300 * i, 300);
+      await bea.page.keyboard.type(text);
+      await waitFor(async () => (await page.evaluate(() => window.__boards.objects())).some(o => !o.deleted && o.text === text),
+                    {message: `"${text}" reaches the other person`})
+        .catch(async e => {
+          const texts = (await page.evaluate(() => window.__boards.objects())).filter(o => !o.deleted).map(o => o.text);
+          const own = (await bea.page.evaluate(() => window.__boards.objects())).filter(o => !o.deleted).map(o => o.text);
+          const typed = await editor(bea.page);
+          throw new Error(`${e.message} (the other's board has ${JSON.stringify(texts)}, the typist's ${JSON.stringify(own)}, its editor ${JSON.stringify(typed.text)})`);
+        });
+      await bea.page.keyboard.press('Escape');
+      await waitFor(async () => !(await editor(bea.page)).editing, {message: 'the editing ends'});
+      await bea.page.keyboard.press('Delete');
+    }
+    await waitFor(async () => (await page.evaluate(() => window.__boards.objects())).every(o => o.deleted), {message: 'the board is empty again'});
+    await bea.ctx.close();
+  });
   for (const scheme of ['light', 'dark']) {
     await page.emulateMedia({colorScheme: scheme});
     for (const [name, at, inside, placeholder] of CASES) {
