@@ -130,7 +130,10 @@
        :on-mouse-down #(.preventDefault %)
        :on-click click}
       (when (and keybind (not disabled?))
-        [kb/bindings (zipmap (if (string? keybind) [keybind] keybind) (repeat click))])
+        ;; (A key's handler is given no event: the click's is one with the key's shift, which the
+        ;; step buttons read.)
+        [kb/bindings (into {} (for [k (if (string? keybind) [keybind] keybind)]
+                                [k #(click #js {:shiftKey (.startsWith k "shift-")})]))])
       (when sprite-icon [button/button-icon sprite-icon])
       (when (seq children) (into [button/centered] children))]]))
 
