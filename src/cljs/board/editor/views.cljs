@@ -2048,10 +2048,15 @@
                         ;; Original: the zen mode plugin's scroller (RYf).
                         (if (and (:page? vk) c
                                  (flow/sub @flow/app-db :page.zen-mode.state/typewriter-active? (:item-id object)))
-                          (let [prev (.-current typewriter-prev)]
-                            (when (and prev (not= prev (:top c)))
-                              (some-> (.-current interactive-ref) (.closest "[data-wc=page-viewport]")
-                                      (.scrollBy #js {:top (- (:top c) prev) :behavior "instant"})))
+                          ;; (And the caret's line is kept at the middle of the page: the
+                          ;; original's scroll of the cursor to the center, gvd :center.)
+                          (let [^js base (.-current interactive-ref)
+                                ^js viewport (some-> base (.closest "[data-wc=page-viewport]"))]
+                            (when (and viewport (not= (.-current typewriter-prev) (:top c)))
+                              (let [vr (.getBoundingClientRect viewport)
+                                    line-mid (+ (.-top (.getBoundingClientRect base)) (:top c) (/ (:height c) 2))
+                                    d (js/Math.round (- line-mid (+ (.-top vr) (/ (.-height vr) 2))))]
+                                (when-not (zero? d) (.scrollBy viewport #js {:top d :behavior "instant"}))))
                             (set! (.-current typewriter-prev) (:top c)))
                           (set! (.-current typewriter-prev) nil))
                         ;; The context bar's text controls act on the selection.
@@ -2225,7 +2230,15 @@
                                     blocks (map first (input/sorted-blocks o))]
                                 (->> blocks (drop-while #(not= % (first start))) (take-while #(not= % (first end)))
                                      (concat [(first end)]) (filter some?)))
-                              [])))]
+                              [])))
+            ;; Typewriter mode turned on: the caret's line goes to the middle at once (the
+            ;; selection's handler centers it).
+            _ (react/use-effect
+               (fn []
+                 (when typewriter?
+                   (js/requestAnimationFrame #(js/document.dispatchEvent (js/Event. "selectionchange"))))
+                 js/undefined)
+               #js [(boolean typewriter?)])]
         [:div {:data-wc (if comment? "editor-comment" "editor-page")
                :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
                :on-mouse-down #(do (drop-outside-anchor! %) (reset! goal-x nil) (reset! (.-current pending-caret) nil))
