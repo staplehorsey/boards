@@ -287,4 +287,21 @@ export const CASES = [
   {name: "symbols", steps: [
     {"type": "a -> b -- c => d", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "a → b — c ⇒ d"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 13], "focus": [1, 13]}},
   ]},
+  {name: "command-menu-escape", steps: [
+    {"type": "abc", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "abc"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 3], "focus": [1, 3]}},
+    {"press": "Control+k", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "abc"}, {"tag": "p", "text": ""}], "selection": {"anchor": null, "focus": null}},
+    {"press": "Escape", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "abc"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 3], "focus": [1, 3]}},
+    {"type": "d", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "abcd"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 4], "focus": [1, 4]}},
+  ]},
+  {name: "select-block-type", steps: [
+    {"type": "one", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "one"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 3], "focus": [1, 3]}},
+    {"press": "Enter", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "one"}, {"tag": "p", "text": ""}, {"tag": "p", "text": ""}], "selection": {"anchor": [2, 0], "focus": [2, 0]}},
+    {"type": "two", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "one"}, {"tag": "p", "text": "two"}, {"tag": "p", "text": ""}], "selection": {"anchor": [2, 3], "focus": [2, 3]}},
+    {"press": "ControlOrMeta+a", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "one"}, {"tag": "p", "text": "two"}, {"tag": "p", "text": ""}], "selection": {"anchor": [2, 0], "focus": [2, 3]}},
+    {"type": "x", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "one"}, {"tag": "p", "text": "x"}, {"tag": "p", "text": ""}], "selection": {"anchor": [2, 1], "focus": [2, 1]}},
+  ]},
+  {name: "slash-mid-text", steps: [
+    {"type": "abc /tog", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "abc /tog"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 8], "focus": [1, 8]}},
+    {"press": "Enter", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "abc /tog"}, {"tag": "p", "text": ""}, {"tag": "p", "text": ""}], "selection": {"anchor": [2, 0], "focus": [2, 0]}},
+  ]},
 ];

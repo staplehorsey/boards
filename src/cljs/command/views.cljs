@@ -293,6 +293,11 @@
   []
   (r/with-let [root-id (str (gensym "commands"))
                on-mouse-move #(reset! pointer-mode? true)
+               ;; What had the keyboard (a doc's text, its selection) has it again when the menu
+               ;; closes and nothing else took it.
+               ^js before (.-activeElement js/document)
+               ^js before-range (let [sel (js/window.getSelection)]
+                                  (when (and sel (pos? (.-rangeCount sel))) (.cloneRange (.getRangeAt sel 0))))
                _ (do (some-> (clipboard/read-content)
                              (.then #(flow/dispatch :common.clipboard.state/set-clipboard-data %)))
                      (reset! pointer-mode? true)
@@ -321,6 +326,14 @@
            ::state/category [category {:root-id root-id} route-args]
            nil)
          [search-results {:root-id root-id}])])
-    (finally (js/window.removeEventListener "mousemove" on-mouse-move))))
+    (finally
+      (js/window.removeEventListener "mousemove" on-mouse-move)
+      (js/setTimeout (fn []
+                       (when (and before (.-isConnected before) (not= before js/document.body)
+                                  (or (nil? (.-activeElement js/document)) (= js/document.body (.-activeElement js/document))))
+                         (.focus before)
+                         (when (and before-range (.contains before (.-startContainer before-range)))
+                           (doto (js/window.getSelection) (.removeAllRanges) (.addRange before-range)))))
+                     0))))
 
 (defmethod root-views/modal-view* ::state/cmd-menu [_ & _] [cmd-menu])

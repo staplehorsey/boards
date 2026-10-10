@@ -587,6 +587,10 @@
                          :note (if down? :board.plan.note.editor.state.text-options/scale-down :board.plan.note.editor.state.text-options/scale-up)
                          :task (if down? :task.state.text-options.full-screen/scale-down :task.state.text-options.full-screen/scale-up)
                          (if down? :page.text-options.state/scale-down :page.text-options.state/scale-up)))))
+    ;; Mod-K opens the command menu, from a doc's text too.
+    (when (and (:page? vk) mod? (not (.-shiftKey e)) (not (.-altKey e)) (= "k" (.toLowerCase key)))
+      (.preventDefault e)
+      (flow/dispatch (keyword "command.state" "open-cmd-menu")))
     (when (and (:page? vk) mod? (.-shiftKey e) (= "m" (.toLowerCase key)))
       (.preventDefault e)
       (when-let [[anchor focus] (sel)]
@@ -1459,8 +1463,11 @@
   [^js base font-size]
   (let [sel (js/window.getSelection)]
     (when (and base sel (pos? (.-rangeCount sel)))
-      (let [range (.getRangeAt sel 0)
-            auto? (= :auto font-size)
+      (let [auto? (= :auto font-size)
+            ;; (In a doc the caret of a selection is drawn at its focus, as the original's.)
+            range (if (and auto? (not (.-isCollapsed sel)) (.-focusNode sel))
+                    (doto (js/document.createRange) (.setStart (.-focusNode sel) (.-focusOffset sel)) (.collapse true))
+                    (.getRangeAt sel 0))
             node (.-startContainer range)
             el (when auto? (some-> (if (= 3 (.-nodeType node)) (.-parentElement node) node) (.closest "[data-block-id]")))
             rects (.getClientRects range)
