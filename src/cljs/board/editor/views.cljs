@@ -1258,12 +1258,13 @@
                       [^{:key (str "g" (first (first run)))}
                        [:div {:class (str block-class " " code-group-class)}
                         (into [:div {:class code-inner-class}] lines)]]
-                      [^{:key (str "g" (first (first run)))}
-                       (into [:div {:class (str block-class " " (:code-block metrics-classes))
+                      [(with-meta
+                        (into [:div {:class (str block-class " " (:code-block metrics-classes))
                                     :style {:position :relative :padding "8px 0" :background "var(--color-code-block-bg)" :border-radius "4px"
                                             :border "1px solid var(--color-code-border)" :box-sizing "border-box"
                                             :width (if code-object? "100%" "fit-content")}}]
-                             lines)]))
+                              lines)
+                        {:key (str "g" (first (first run)))})]))
                   :else (map render run))))
             (partition-by (fn [[_ b]] (if (#{:ul :ol :checklist :code-block} (:tag b)) (:tag b) (gensym))) bs))))
 
