@@ -146,7 +146,9 @@ function observeInPage() {
       return keys.size ? [...keys].join(' ') : null;
     }).filter(k => k !== null);
     const text = el => { const c = el.cloneNode(true); c.querySelectorAll('[data-block-id], [contenteditable=false]').forEach(x => x.remove()); return c.textContent.replace(/[​⁠﻿]/g, ''); };
-    const blocks = [...editor.querySelectorAll('[data-block-id]')].map(el => ({id: el.getAttribute('data-block-id'), text: text(el)}));
+    // (A table's head and rows are items of their own, not blocks.)
+    const blocks = [...editor.querySelectorAll('[data-block-id]')].map(el => ({id: el.getAttribute('data-block-id'), text: text(el),
+      table: !!el.closest('[data-wc=table-block], table')}));
     const sel = getSelection();
     const inEditor = !!(sel.focusNode && editor.contains(sel.focusNode));
     let caret = null;
@@ -661,7 +663,7 @@ async function check(s, a, step) {
     const missing = fz.blocks.filter(b => !drawn.has(b.id) && b.tag !== 'table');
     if (missing.length) v.push({kind: 'doc-dom-store', message: `blocks in the store not drawn: ${missing.map(b => `${b.tag} ${JSON.stringify(b.text)}`).join(', ').slice(0, 300)}`});
     const storeIds = new Set(fz.blocks.map(b => b.id));
-    const extra = d.blocks.slice(1).filter(b => !storeIds.has(b.id));
+    const extra = d.blocks.slice(1).filter(b => !storeIds.has(b.id) && !b.table);
     if (extra.length && !s.b) v.push({kind: 'doc-dom-store', message: `blocks drawn that the store hasn't: ${extra.map(b => JSON.stringify(b.text)).join(', ').slice(0, 300)}`});
     // (An empty block is drawn with one space so that it has a line's height.)
     const norm = t => t.replace(/[\u00a0\u202f]/g, ' ');

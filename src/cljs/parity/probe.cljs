@@ -34,16 +34,21 @@
         ;; (A line can be flat and an empty text has no width, as in the original.)
         (and (zero? (:width rect)) (zero? (:height rect))) (str "zero-size rect " (pr-str rect))))
 
+(defn- canonical
+  "`x` with every map sorted by key: two equal maps print alike whatever order their keys came in."
+  [x]
+  (clojure.walk/postwalk #(if (map? %) (into (sorted-map-by (fn [a b] (compare (str a) (str b)))) %) %) x))
+
 (defn- digest
   "What of an item must survive a reload: its place and its text, not caches."
   [item]
   (let [data (:data item)]
-    (pr-str [(:item-type item) (str (:parent-id item))
+    (pr-str (canonical [(:item-type item) (str (:parent-id item))
              (or (:title data) (:name data))
              (some-> (:rect data) (update-vals #(if (number? %) (js/Math.round %) %)))
              (:tag data) (:idx data) (:object-type data)
              (when (map? (:nodes data)) (vec (page-model/nodes->tokens (:nodes data))))
-             (:content data)])))
+             (:content data)]))))
 
 (defn fuzz-state
   "The state the UI fuzzer (parity/fuzz.mjs) checks its invariants against."
