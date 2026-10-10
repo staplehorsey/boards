@@ -56,10 +56,10 @@
   "The popup of item `item-id`, under its icon. Something else than the item
   keeps the choice (a team's icon is the team's) when `:color` (the current
   color) and `:on-icon` and `:on-color` (called with the choice) are given."
-  [{:keys [item-id on-close on-icon on-color] :as props}]
+  [{:keys [item-id on-close on-icon on-color id] :as props}]
   (let [color (or (:color props) (<sub ::state/item-color item-id))]
     [elevated {}
-     [:div {:data-wc "select-icon-popup" :on-mouse-down #(.stopPropagation %)
+     [:div {:id id :data-wc "select-icon-popup" :on-mouse-down #(.stopPropagation %)
             :style {:position :absolute :left 0 :top "34px" :z-index 20 :width "366px" :height "354px" :overflow :hidden
                     :border-radius "6px" :display :flex :flex-direction :column
                     :background-color "var(--us-bg-menu-elevated-78ed26b8)" :color "var(--us-fg-base-elevated-88b39708)"

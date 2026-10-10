@@ -24,3 +24,4 @@ desktop/app/
 desktop/release/
 tests/desktop/out/
 parity/out-doc/
+parity/out-fuzz/
