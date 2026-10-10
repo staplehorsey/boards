@@ -23,6 +23,9 @@
 ;; select an element. Original: lli.
 (defonce ^:private pointer-mode? (atom true))
 
+;; Whether a command ran from the menu open now (then what had the keyboard doesn't get it back).
+(defonce ^:private invoked? (atom false))
+
 ;; ---------------------------------------------------------------------------
 ;; Dialog
 
@@ -183,7 +186,7 @@
         disabled? (:disabled? (<sub ::registry/command k))
         highlighted? (and selected? (not disabled?))]
     [item {:id id :disabled? disabled? :selected? selected? :type "command" :title title
-           :on-click #(state/invoke-command! k)}
+           :on-click #(do (reset! invoked? true) (state/invoke-command! k))}
      [item-icon (assoc cmd :selected? highlighted?)]
      [:div {:class (css :display :flex :align-items :baseline :gap "16px")}
       [:span {:class item-title-class} title]
@@ -256,7 +259,8 @@
   [{:keys [type nav-key]}]
   (if (= "category" type)
     (flow/dispatch ::state/push-route [::state/category {:category-id (keyword nav-key)}])
-    (state/invoke-command! (keyword nav-key))))
+    (do (reset! invoked? true)
+        (state/invoke-command! (keyword nav-key)))))
 
 (defn- on-key-down
   "Original: Gli."
@@ -293,6 +297,7 @@
   []
   (r/with-let [root-id (str (gensym "commands"))
                on-mouse-move #(reset! pointer-mode? true)
+               _ (reset! invoked? false)
                ;; What had the keyboard (a doc's text, its selection) has it again when the menu
                ;; closes and nothing else took it.
                ^js before (.-activeElement js/document)
@@ -329,7 +334,7 @@
     (finally
       (js/window.removeEventListener "mousemove" on-mouse-move)
       (js/setTimeout (fn []
-                       (when (and before (.-isConnected before) (not= before js/document.body)
+                       (when (and (not @invoked?) before (.-isConnected before) (not= before js/document.body)
                                   (or (nil? (.-activeElement js/document)) (= js/document.body (.-activeElement js/document))))
                          (.focus before)
                          (when (and before-range (.contains before (.-startContainer before-range)))
