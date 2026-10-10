@@ -52,6 +52,9 @@ function rng(seed) {
 // Before any page script: the page's own randomness seeded per load (so ids made after a reload
 // differ from those before it), and dialogs that would block or leave the page stubbed out.
 function initScript({seed, salted, fixture}) {
+  // Where each console error came from (its stack), for the report: the message alone seldom says.
+  const error = console.error;
+  console.error = (...args) => { window.__fuzzErrorStacks = [...(window.__fuzzErrorStacks || []).slice(-9), String(new Error().stack)]; return error.apply(console, args); };
   const loads = +(sessionStorage.getItem('fuzz-loads') || 0) + 1;
   sessionStorage.setItem('fuzz-loads', String(loads));
   let s = (seed * 7919 + loads * 104729 + (salted ? Math.floor(performance.timeOrigin * 1000) : 0)) >>> 0 || 1;
@@ -132,7 +135,10 @@ function observeInPage() {
     const w = Math.min(r.right, innerWidth) - Math.max(r.left, 0), h = Math.min(r.bottom, innerHeight) - Math.max(r.top, 0);
     if (w < Math.min(8, r.width) || h < Math.min(8, r.height)) stranded.push(describe(el) + ` at ${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`);
   }
-  const menus = [...document.querySelectorAll('[role=menu], [role=listbox]')].filter(visible).map(describe);
+  // (A select's field is a listbox too, with its options elsewhere once open: a list counts when it
+  // holds its options.)
+  const menus = [...document.querySelectorAll('[role=menu], [role=listbox]')].filter(visible)
+    .filter(el => el.getAttribute('role') === 'menu' || el.querySelector('[role=option]')).map(describe);
   // The doc on screen.
   let doc = null;
   const editor = document.querySelector('[data-wc=page-viewport] [contenteditable=true]');
@@ -264,6 +270,11 @@ async function openSession(browser, seed, {target = TARGET, user} = {}) {
       session.errors.push(entry);
       // React's warnings are format strings: the details (which property, which component) are in
       // the arguments; they fill in the message as it is read.
+      // (Its stack, past React's own frames, says which code did it.)
+      m.page()?.evaluate(() => window.__fuzzErrorStacks?.at(-1)).then(stack => {
+        const ours = String(stack || '').split('\n').slice(2).filter(l => !/react-dom|react\.|scheduler|cljs\.core|reagent/.test(l)).slice(0, 6).map(l => l.trim()).join(' | ');
+        if (ours) entry.stack = ours;
+      }).catch(() => {});
       if (text.includes('%s')) {
         Promise.all(m.args().slice(1).map(a => a.jsonValue().catch(() => '?'))).then(vals => {
           let i = 0;
@@ -866,7 +877,7 @@ async function shrink(browser, seed, mode, actions, sig) {
 
 function report(name, seed, mode, result, minimal) {
   log(`\nFAIL ${name} (seed ${seed}, mode ${mode}${SERVER ? ', server' : ''}) at step ${result.step}:`);
-  for (const v of result.violations) log(`  [${v.kind}] ${v.message}${v.details ? `\n      ${v.details}` : ''}`);
+  for (const v of result.violations) log(`  [${v.kind}] ${v.message}${v.details ? `\n      ${v.details}` : ''}${v.stack ? `\n      at ${v.stack}` : ''}`);
   log(`  minimal reproduction (${minimal.length} steps):`);
   minimal.forEach((a, i) => log(`    ${i}: ${describeAction(a)}`));
 }
