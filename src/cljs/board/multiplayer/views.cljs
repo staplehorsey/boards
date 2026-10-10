@@ -17,6 +17,7 @@
             [board.selection.state]
             [board.table.model :as table-model]
             [common.table.selection.state :as table-selection]
+            [board.viewport.main.state]
             [board.viewport.state :as viewport]
             [items.realtime.state :as realtime]
             [items.state]
@@ -223,32 +224,64 @@
     (when-not connection (set! (.-current applied) nil))
     nil))
 
+(defn- presence
+  "What this client shares on its board: its pointer, selection, name, view and
+  the local presence's moves, edit and selection rect."
+  [{:keys [selection user local following cells view]}]
+  (cond-> {:pos (:pos local)
+           :selection (mapv str selection)
+           :name (or (not-empty (:name user)) (:email user))
+           :view (some->> view (into {} (map (fn [[k v]] [k (js/Math.round v)]))))}
+    (seq cells) (assoc :cells cells)
+    (:input-object local) (assoc :input-object (str (:input-object local)))
+    (:moving local) (assoc :moving (:moving local))
+    (:selection-rect local) (assoc :selection-rect (:selection-rect local))
+    ;; Whom it follows: the server sends their state wherever they are.
+    following (assoc :following (str following))))
+
+(defn- presence-inputs
+  "The inputs of `presence` for viewport `vk`, read with `sub-of` (a
+  subscription's value, reactive or not)."
+  [sub-of {:keys [file-id] :as vk}]
+  (let [selection (sub-of :board.selection.state/selected-object-ids vk)]
+    {:selection selection
+     :user (sub-of :account.state.user/user)
+     :local (sub-of ::mp/local-presence file-id)
+     :following (sub-of ::mp/following file-id)
+     ;; The cells selected in the tables selected.
+     :cells (into {} (keep (fn [id] (when-let [sel (sub-of ::table-selection/selection id)]
+                                      [(str id) (select-keys sel [:anchor :focus :kind])])))
+                  selection)
+     :view (some-> (sub-of ::viewport/visible-canvas-rect vk) (select-keys [:x :y :width :height]))}))
+
 (defn- presence-sender
   "Sends the local presence to the server whenever it, or the selection,
   changes. A component of its own, so that its changes do not make the
   pointer notifier render (and dispatch) again. Renders nothing."
   [{:keys [file-id] :as vk}]
-  (let [selection (<sub :board.selection.state/selected-object-ids vk)
-        user (<sub :account.state.user/user)
-        local (<sub ::mp/local-presence file-id)
-        following (<sub ::mp/following file-id)
-        ;; The cells selected in the tables selected.
-        cells (into {} (keep (fn [id] (when-let [sel (<sub ::table-selection/selection id)]
-                                        [(str id) (select-keys sel [:anchor :focus :kind])])))
-                    selection)
-        view (some-> (<sub ::viewport/visible-canvas-rect vk) (select-keys [:x :y :width :height]))]
+  (let [inputs (presence-inputs <sub vk)]
     (when (api/server-mode?)
-      (realtime/send-presence! file-id (cond-> {:pos (:pos local)
-                                               :selection (mapv str selection)
-                                               :name (or (not-empty (:name user)) (:email user))
-                                               :view (some->> view (into {} (map (fn [[k v]] [k (js/Math.round v)]))))}
-                                        (seq cells) (assoc :cells cells)
-                                        (:input-object local) (assoc :input-object (str (:input-object local)))
-                                        (:moving local) (assoc :moving (:moving local))
-                                        (:selection-rect local) (assoc :selection-rect (:selection-rect local))
-                                        ;; Whom it follows: the server sends their state wherever they are.
-                                        following (assoc :following (str following)))))
+      (realtime/send-presence! file-id (presence inputs)))
     nil))
+
+;; A change of the local presence (a move starting or going on, an edit, a selection
+;; rect) is sent as the change happens, not when the board next renders: a render
+;; can come long after (the first one of a move, which takes the selection's chrome
+;; and the contextbar down, is a long one), and the others would see the move late.
+;; Sending stays throttled (realtime/send-presence!). Original: the QG messages
+;; (MWc, OWc, PWc) go out from the move's events.
+(defonce ^:private local-presence-watch
+  (add-watch flow/app-db ::send-local-presence
+             (fn [_ _ old new]
+               (let [local (:board.multiplayer.state/local new)
+                     local-before (:board.multiplayer.state/local old)]
+                 (when (and (not (identical? local local-before)) (api/server-mode?))
+                   (when-let [{:keys [file-id] :as vk} (flow/sub new :board.viewport.main.state/selected-file-viewport-key)]
+                     (let [before (get local-before file-id)
+                           after (get local file-id)]
+                       (when (not= after before)
+                         (realtime/send-presence! file-id (presence (presence-inputs #(apply flow/sub new %&) vk))
+                                                  :now? (and (:moving after) (not (:moving before))))))))))))
 
 (defn following-badge
   "While following someone, a pill at the top of the board with \"Following\", their

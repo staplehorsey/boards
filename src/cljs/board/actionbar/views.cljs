@@ -455,16 +455,23 @@
      (level "150%" 0.66 nil)
      (level "200%" 0.5 nil)]))
 
+(defn- zoom-percent
+  "The zoom as a percentage: a component of its own, so that zooming renders
+  the label, not the button around it with its tooltip."
+  [vk]
+  (str (js/Math.round (/ 100 (<sub ::viewport/zoom vk))) "%"))
+
 (defn- zoom-level
   "The zoom percentage; opens the zoom menu. Original: YSh."
   [vk]
-  (r/with-let [open? (r/atom false)]
+  (r/with-let [open? (r/atom false)
+               toggle! #(board.contextbar.views.controls/toggle-on-click % open?)]
     [:div {:class (css :position :relative)}
      [action-button {:class (cx (cx label-font (css :padding-block "9px")) (css :width "56px"))
                      :tooltip (when-not @open? "Zoom")
                      :shortcut (when-not @open? "defmod-scroll")
-                     :on-click #(board.contextbar.views.controls/toggle-on-click % open?)}
-      (str (js/Math.round (/ 100 (<sub ::viewport/zoom vk))) "%")]
+                     :on-click toggle!}
+      [zoom-percent vk]]
      (when @open? [zoom-menu vk])]))
 
 (defn- zoom

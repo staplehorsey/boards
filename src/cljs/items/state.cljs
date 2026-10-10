@@ -93,6 +93,20 @@
 (flow/reg-sub ::parent-root (fn [roots parent-id] (get roots parent-id)) [::parent-roots])
 (flow/reg-sub ::parent-woc (fn [root _] (:woc root)) (fn [parent-id] [::parent-root parent-id]))
 (flow/reg-sub ::parent-children (fn [woc _] (:items woc)) (fn [parent-id] [::parent-woc parent-id]))
+(flow/reg-sub ::children-by-kind
+              ;; A parent's children by [item-type object-type], each kind a map by id. A
+              ;; subscription of one kind (a board's frames, its attachments, its comments)
+              ;; doesn't run again when an item of another kind changes (a note being typed into).
+              (fn [children _]
+                (persistent!
+                 (reduce-kv (fn [m id o]
+                              (let [k [(:item-type o) (get-in o [:data :object-type])]]
+                                (assoc! m k (assoc (get m k {}) id o))))
+                            (transient {}) children)))
+              (fn [parent-id] [::parent-children parent-id]))
+(flow/reg-sub ::children-of-kind
+              (fn [by-kind _ item-type object-type] (get by-kind [item-type object-type] {}))
+              (fn [parent-id & _] [::children-by-kind parent-id]))
 (flow/reg-sub ::parent-children-ids (fn [children _] (keys children)) (fn [parent-id] [::parent-children parent-id]))
 (flow/reg-sub ::children-loaded?
               (fn ([db parent-id] (get-in db [:items parent-id :loaded?]))
