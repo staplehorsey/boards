@@ -4,41 +4,46 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in to Boards</title>
+<!-- The app's own fonts and stylesheet: the page is drawn with the original's tokens and classes. -->
+<style>@layer theme,base,components,variants;</style>
+<link rel="stylesheet" href="/s/css/fonts.min_0e4a678dc96c27a92828a6728183459c.css">
+<link rel="stylesheet" href="/s/css/bundle.min_606de02d69b065c57278f77c2b243cf7.css">
 <script>
-  // The color mode the app last put in effect (its whicme cookie), else the system's.
-  (() => { const m = document.cookie.match(/(?:^|; )whicme=(dark|light)/); if (m) document.documentElement.dataset.mode = m[1]; })();
+  // The color mode the app last put in effect (its whicme cookie), else the system's: the
+  // stylesheet's theme class on <html>, as color-mode.views puts it (whimsy is the light mode).
+  (() => {
+    const m = document.cookie.match(/(?:^|; )whicme=(dark|light)/);
+    const dark = m ? m[1] === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    document.documentElement.className = dark ? 'us-theme-dark-eddd5437' : 'us-theme-whimsy-9711fd03';
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+  })();
 </script>
 <style>
-  /* The app's theme tokens, light and dark (the accent: fg-theme-blue-strong, readable on both). */
-  :root { --bg: oklch(98% .0025 248); --card: oklch(100% 0 248); --fg: oklch(33% .029558 248); --muted: oklch(40% .0333 248); --line: oklab(33.3569% -.0314753 -.0921803 / .18); --accent: oklch(50% .1399 249); --accent-fg: #fff; --error: #b3261e; --ok: #1e7a3c; }
-  @media (prefers-color-scheme: dark) {
-    :root:not([data-mode=light]) { --bg: oklch(20% .0201 248); --card: oklch(25% .023373 248); --fg: oklch(100% 0 248); --muted: oklch(80% .0227 248); --line: oklab(59.5975% -.00547093 -.0111042 / .5); --accent: oklch(70% .1154 249); --accent-fg: oklch(20% .0201 248); --error: #ff8a80; --ok: #7fd49a; }
-  }
-  :root[data-mode=dark] { --bg: oklch(20% .0201 248); --card: oklch(25% .023373 248); --fg: oklch(100% 0 248); --muted: oklch(80% .0227 248); --line: oklab(59.5975% -.00547093 -.0111042 / .5); --accent: oklch(70% .1154 249); --accent-fg: oklch(20% .0201 248); --error: #ff8a80; --ok: #7fd49a; }
+  /* Layout only; the colors are the theme's tokens, the pieces the original's classes. */
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px 16px;
-         background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { width: 100%; max-width: 380px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 28px 24px; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  p { margin: 0 0 16px; color: var(--muted); }
-  label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
-  input { width: 100%; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: inherit; font: inherit; }
-  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
-  button, .sso { display: block; width: 100%; margin-top: 18px; padding: 10px; border: 0; border-radius: 8px; font: inherit; font-weight: 600;
-                 background: var(--accent); color: var(--accent-fg); cursor: pointer; text-align: center; text-decoration: none; }
-  button:disabled { opacity: .6; cursor: default; }
-  .sso { background: transparent; color: var(--fg); border: 1px solid var(--line); margin-top: 10px; }
-  .or { text-align: center; color: var(--muted); font-size: 13px; margin: 18px 0 0; }
-  .links { margin-top: 16px; font-size: 13px; text-align: center; }
-  .links a { color: var(--accent); }
-  .error { color: var(--error); margin: 12px 0 0; }
-  .ok { color: var(--ok); margin: 12px 0 0; }
-  code { display: block; font: 15px ui-monospace, monospace; letter-spacing: .08em; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; word-break: break-all; user-select: all; }
+  html, body { height: auto; overflow: auto; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 60px 16px;
+         background-color: var(--us-bg-canvas-fb2bc175); color: var(--us-fg-base-3a2db074); font-family: Dinsical, system-ui, sans-serif; }
+  /* The card: settings.layout/card (the original's $W.p8), 40px by 32px inside, at most 420px. */
+  main { max-width: 420px; padding: 40px 32px; }
+  h1 { margin: 0 0 16px; }
+  p { margin: 0 0 24px; color: var(--us-fg-subtle-ec02c4a4); }
+  form { display: flex; flex-direction: column; }
+  form button { width: 100%; margin-top: 8px; }
+  .or { text-align: center; margin: 16px 0 0; }
+  .sso { width: 100%; margin-top: 8px; text-decoration: none; }
+  .links { margin-top: 16px; text-align: center; }
+  a { color: var(--us-fg-accent-blue-5536ed72); }
+  .links span { color: var(--us-fg-subtle-ec02c4a4); }
+  .error { color: var(--us-fg-accent-danger-b6a01cf0); margin: 0 0 16px; }
+  .ok { color: var(--us-fg-accent-green-86c68edc); margin: 16px 0 0; }
+  code { display: block; font: 15px ui-monospace, monospace; letter-spacing: .08em; padding: 10px; margin-bottom: 16px;
+         border: 1px dashed var(--us-border-base-1a2a8605); border-radius: 6px; word-break: break-all; user-select: all; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
-<main id="app" aria-live="polite"><p>Loading…</p></main>
+<main id="app" aria-live="polite" class="us-98a4f358 us-17979cfb us-70ba5c6d us-193fa91d us-3423d080 us-571392bc us-4286499f"><p class="us-ebb68fdf">Loading…</p></main>
 <script>
 (() => {
   const app = document.getElementById('app');
@@ -55,18 +60,25 @@
   }
   const api = (action, params = {}) => post('/api/' + action, {params});
   const go = url => location.assign(url);
+  // The original's pieces, by their classes in the app's stylesheet.
+  const C = {
+    title: 'us-d056ff45 us-68b53c54', intro: 'us-ebb68fdf', label: 'us-697757cf us-25a13ba8 us-3cab86ec us-68b53c54 us-f3b60761',
+    field: 'us-8a0c13ce us-110cadd5 us-6fad4030', input: 'us-bfb801ec us-37610ffd us-7762c8e9 us-5775c80e us-14c5d324',
+    primary: 'us-39536268 us-9994fe72', secondary: 'us-f5d64737 us-9994fe72', centered: 'us-095ad1d2 us-53606eab us-18c54492',
+    small: 'us-f3b60761'
+  };
 
   // A form: `fields` [{name, label, type, value, autocomplete}], `submit`
   // (values) → a message to show, or nothing.
   function form({title, intro, fields, button, submit, extra = '', links = ''}) {
-    app.innerHTML = `<h1>${esc(title)}</h1>${intro ? `<p>${intro}</p>` : ''}
+    app.innerHTML = `<h1 class="${C.title}">${esc(title)}</h1>${intro ? `<p class="${C.intro}">${intro}</p>` : ''}
       <form novalidate>
-        ${fields.map(f => `<div ${f.hidden ? 'hidden' : ''} data-field="${f.name}"><label for="f-${f.name}">${esc(f.label)}</label>
-          <input id="f-${f.name}" name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value || '')}"
-            autocomplete="${f.autocomplete || 'off'}" ${f.readonly ? 'readonly' : ''} ${f.inputmode ? `inputmode="${f.inputmode}"` : ''}></div>`).join('')}
-        <div class="error" role="alert" hidden></div>
-        <button type="submit">${esc(button)}</button>
-      </form>${extra}<div class="links">${links}</div>`;
+        ${fields.map(f => `<div ${f.hidden ? 'hidden' : ''} data-field="${f.name}"><label class="${C.label}" for="f-${f.name}">${esc(f.label)}</label>
+          <div class="${C.field}"><input class="${C.input}" id="f-${f.name}" name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value || '')}"
+            autocomplete="${f.autocomplete || 'off'}" ${f.readonly ? 'readonly' : ''} ${f.inputmode ? `inputmode="${f.inputmode}"` : ''}></div></div>`).join('')}
+        <div class="error ${C.small}" role="alert" hidden></div>
+        <button class="${C.primary}" type="submit"><div class="${C.centered}">${esc(button)}</div></button>
+      </form>${extra}<div class="links ${C.small}">${links}</div>`;
     const el = app.querySelector('form');
     const error = app.querySelector('.error');
     const show = message => { error.hidden = !message; error.textContent = message || ''; };
@@ -91,8 +103,8 @@
   function ssoButtons() {
     const sso = (config['sign-in'] || {}).sso || [];
     if (!sso.length) return '';
-    return `<p class="or">or</p>` + sso.map(p =>
-      `<a class="sso" href="${esc(p.url)}?next=${encodeURIComponent(next)}">Continue with ${esc(p.name)}</a>`).join('');
+    return `<p class="or ${C.small}">or</p>` + sso.map(p =>
+      `<a class="sso ${C.secondary}" href="${esc(p.url)}?next=${encodeURIComponent(next)}"><div class="${C.centered}">Continue with ${esc(p.name)}</div></a>`).join('');
   }
 
   function signIn(message) {
@@ -189,7 +201,7 @@
       submit: async (v, {el}) => {
         const r = await post('/auth/forgot', {email: v.email});
         if (!r.ok) return r.body.message || 'Something went wrong.';
-        el.insertAdjacentHTML('afterend', `<p class="ok">${esc(r.body.message || 'If there\'s an account for that address, a link is on its way.')}</p>`);
+        el.insertAdjacentHTML('afterend', `<p class="ok ${C.small}">${esc(r.body.message || 'If there\'s an account for that address, a link is on its way.')}</p>`);
       }
     });
   }
@@ -211,7 +223,7 @@
         return s.ok ? go(next) : (s.body.message || 'That code isn\'t right.');
       }
     });
-    app.querySelector('form').insertAdjacentHTML('afterbegin', `<label>Key</label><code data-totp-secret>${esc(r.body.secret.replace(/(.{4})/g, '$1 ').trim())}</code>`);
+    app.querySelector('form').insertAdjacentHTML('afterbegin', `<label class="${C.label}">Key</label><code data-totp-secret>${esc(r.body.secret.replace(/(.{4})/g, '$1 ').trim())}</code>`);
   }
 
   (async () => {
