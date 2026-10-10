@@ -367,7 +367,7 @@ async fn counts(db: &PgPool, w: Uuid, me: Uuid) -> ApiResult<(i64, i64)> {
     let hidden: Vec<Uuid> = crate::teams::hidden_items(db, w, me).await?.into_iter().collect();
     Ok(sqlx::query_as(
         "SELECT count(*), count(*) FILTER (WHERE read IS NULL) FROM notifications
-         WHERE workspace_id = $1 AND user_id = $2 AND deleted IS NULL AND NOT (item_id = ANY($3) OR board_id = ANY($3))",
+         WHERE workspace_id = $1 AND user_id = $2 AND deleted IS NULL AND (reason = 'share' OR NOT (item_id = ANY($3) OR board_id = ANY($3)))",
     )
     .bind(w)
     .bind(me)
@@ -397,7 +397,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             let before: Option<DateTime<Utc>> = before.and_then(|ms| Utc.timestamp_millis_opt(ms).single());
             let rows: Vec<Row> = sqlx::query_as(&format!(
                 "SELECT {COLUMNS} FROM notifications n WHERE n.workspace_id = $1 AND n.user_id = $2 AND n.deleted IS NULL
-                 AND ($3::timestamptz IS NULL OR n.created < $3) AND NOT (n.item_id = ANY($5) OR n.board_id = ANY($5))
+                 AND ($3::timestamptz IS NULL OR n.created < $3) AND (n.reason = 'share' OR NOT (n.item_id = ANY($5) OR n.board_id = ANY($5)))
                  ORDER BY n.created DESC LIMIT $4"
             ))
             .bind(w)
@@ -419,7 +419,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, action: &str, p: &Value) ->
             ws::require(db, w, user, Role::Viewer).await?;
             let rows: Vec<Row> = sqlx::query_as(&format!(
                 "SELECT {COLUMNS} FROM notifications n WHERE n.workspace_id = $1 AND n.user_id = $2 AND n.notification_id = ANY($3)
-                 AND NOT (n.item_id = ANY($4) OR n.board_id = ANY($4)) ORDER BY n.created DESC"
+                 AND (n.reason = 'share' OR NOT (n.item_id = ANY($4) OR n.board_id = ANY($4))) ORDER BY n.created DESC"
             ))
             .bind(w)
             .bind(me)

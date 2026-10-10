@@ -133,11 +133,14 @@ pub(crate) async fn item_for(st: &AppState, user: &CurrentUser, id: Uuid, min: R
     let item = items::get(&st.db, id).await?;
     ws::require(&st.db, item.workspace_id, user, Role::Viewer).await.map_err(|_| ApiError::NotFound("item".into()))?;
     ws::require(&st.db, item.workspace_id, user, min).await?;
-    // What's in a private team the user isn't in doesn't exist for them.
-    if crate::teams::hidden_items(&st.db, item.workspace_id, user.user_id).await?.contains(&item.item_id) {
-        return Err(ApiError::NotFound("item".into()));
+    // What's in a private team the user isn't in, or what a per-item setting
+    // closes to them, doesn't exist for them; one it lets them only read they
+    // can't change (member_access.rs).
+    match crate::member_access::access(&st.db, item.workspace_id, user.user_id, item.item_id).await? {
+        None => Err(ApiError::NotFound("item".into())),
+        Some(r) if r < min => Err(ApiError::Forbidden(format!("needs {} access", min.as_str()))),
+        Some(_) => Ok(item),
     }
-    Ok(item)
 }
 
 /// A tool's result as MCP's `structuredContent`, which must be a JSON object: a list is put under a

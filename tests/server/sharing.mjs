@@ -57,11 +57,13 @@ await run('sharing', async browser => {
     await page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
     await page.locator('[data-wc="share-button"]').click();
     await page.locator('[data-wc="share-dialog"]').waitFor();
-    // Invite: the role, then a name or email; Enter shares with the one suggested.
+    // Invite: the role, then a name or email; Enter picks the one suggested, and the
+    // invite dialog sends it.
     await choose(page.locator('[data-wc="share-invite-role"]'), 'commenter');
     await page.locator('[data-wc="guest-lookup"]').fill(email('Carol'));
     await page.locator('[data-wc="candidates-popover"] [data-wc="share-candidate"]', {hasText: email('Carol')}).waitFor();
     await page.locator('[data-wc="guest-lookup"]').press('Enter');
+    await page.locator('[data-wc="invite-dialog"] [data-wc="invite-send"]').click();
     await waitFor(async () => (await page.locator('[data-wc="share-row"]').count()) === 2, {message: 'two shares'});
     const carol = page.locator('[data-wc="share-row"]').filter({hasText: email('Carol')});
     assert.equal(await chosen(carol.locator('[data-wc="share-role"]')), 'commenter');

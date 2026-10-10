@@ -6,6 +6,8 @@
 // members and teams; the shares, each with its role.
 //
 //   BOARDS_URL=http://localhost:8297 node tests/server/share-menu-ui.mjs
+// (Run it against a server that sends mail, or captures it, and one without
+// (DEV_MAIL=off): the invitation's message goes by email, or to the inbox.)
 import {BASE, api, assert, choose, chosen, login, run, step, waitFor} from './lib.mjs';
 import {boardWrite, join, transit, user, uuid} from './lib-api.mjs';
 
@@ -17,6 +19,8 @@ await run('share menu', async browser => {
     await dialog.locator('[data-wc="share-copy-link"]').waitFor();
     // The rows are there once the item's public access has loaded (the last of them).
     await dialog.locator('[data-wc="share-public-access"]').waitFor();
+    // And the members' rows, once their access has loaded.
+    await dialog.locator('[data-wc="share-workspace-editors"], [data-wc="share-workspace-members"]').first().waitFor();
   };
   const goTo = async id => {
     await page.goto(`${BASE}/?item=${id}`);
@@ -58,7 +62,7 @@ await run('share menu', async browser => {
     const rows = dialog.locator('[data-wc="share-permissions"] [data-wc="share-access-row"]');
     assert.match(await rows.nth(0).innerText(), /ShmAnn\s*\(you\)\s*owner/);
     assert.match(await rows.nth(1).innerText(), /Workspace members/);
-    assert.equal(await chosen(dialog.locator('[data-wc="share-workspace-members"]')), 'disabled');
+    assert.equal(await chosen(dialog.locator('[data-wc="share-workspace-members"]')), 'none');
     assert.match(await dialog.locator('[data-wc="share-workspace-members"]').innerText(), /have no access/);
     assert.match(await dialog.locator('[data-wc="share-inherited"]').innerText(), /Inherited from\s*Examples/);
   });
@@ -109,12 +113,46 @@ await run('share menu', async browser => {
     await choose(dialog.locator('[data-wc="share-invite-role"]'), 'viewer');
     await lookup.fill('shmb');
     await candidates.filter({hasText: bea.email}).click();
+    // The invite dialog: who, the role, a message (250 characters at most), Send.
+    const invite = page.locator('[data-wc="invite-dialog"]');
+    await invite.waitFor();
+    // Over the menu: what is at its Send button is the dialog's.
+    const onTop = await invite.locator('[data-wc="invite-send"]').evaluate(b => {
+      const r = b.getBoundingClientRect();
+      return b.contains(document.elementFromPoint(r.left + r.width - 10, r.top + r.height / 2));
+    });
+    assert.ok(onTop, 'the invite dialog is over the share menu');
+    assert.match(await invite.innerText(), /Invite people to Private plan/);
+    assert.match(await invite.locator('[data-wc="invite-entry"]').innerText(), new RegExp(bea.email.replace(/[.]/g, '\\.')));
+    assert.equal(await chosen(invite.locator('[data-wc="invite-dialog-role"]')), 'viewer');
+    await invite.locator('[data-wc="invite-message"]').fill('x'.repeat(251));
+    await waitFor(() => invite.locator('[data-wc="invite-send"]').isDisabled(), {message: 'too long to send'});
+    await invite.locator('[data-wc="invite-message"]').fill('Welcome aboard');
+    await waitFor(async () => (await invite.locator('[data-wc="invite-message-count"]').innerText()) === '14/250', {message: 'the count'});
+    await invite.locator('[data-wc="invite-send"]').click();
+    await invite.waitFor({state: 'detached'});
     const rows = dialog.locator('[data-wc="share-row"]');
     await rows.filter({hasText: bea.email}).waitFor();
     assert.equal(await chosen(rows.filter({hasText: bea.email}).locator('[data-wc="share-role"]')), 'viewer');
+    // The message reaches her: by email where the server sends mail, else in her inbox.
+    const {email: mailOn} = await (await fetch(`${BASE}/app-config`)).json();
+    if (mailOn) {
+      const mails = await waitFor(async () => {
+        const res = await fetch(`${BASE}/auth/dev-mail?to=${encodeURIComponent(bea.email)}&run=1`);
+        const list = res.ok ? await res.json() : [];
+        return list.find?.(m => m.kind === 'file-invite') && list;
+      }, {message: 'the invitation email'});
+      assert.match(mails.find(m => m.kind === 'file-invite').text, /Welcome aboard/);
+    } else {
+      const n = await waitFor(async () => (await bea.call('notifications.list', {'workspace-id': w})).notifications
+        .find(n => n['notification-reason'] === 'share'), {message: 'the invitation in Bea\'s inbox'});
+      assert.equal(n.excerpt, 'Welcome aboard');
+      assert.equal(n['item-id'], board.id);
+    }
     await lookup.fill('Desi');
     await candidates.filter({hasText: 'Design team'}).waitFor();
     await lookup.press('Enter');
+    await invite.locator('[data-wc="invite-send"]').click();
     await rows.filter({hasText: 'Design team'}).waitFor();
     assert.equal(await chosen(rows.filter({hasText: 'Design team'}).locator('[data-wc="share-role"]')), 'viewer');
     // Shared already: it says so.
@@ -125,5 +163,42 @@ await run('share menu', async browser => {
     assert.equal(await dialog.count(), 1, 'and keeps the menu open');
     const shares = await api(page, 'items.list-shares', {'item-id': board.id});
     assert.deepEqual(shares.map(s => s.kind).sort(), ['team', 'user']);
+  });
+
+  await step('Workspace members: a private board opened to the workspace, then closed again', async () => {
+    await choose(dialog.locator('[data-wc="share-workspace-members"]'), 'view');
+    await waitFor(async () => (await api(page, 'items.get-member-access', {'item-id': board.id})).editors === 'view', {message: 'saved'});
+    // The Share button no longer shows a lock: the workspace can open it.
+    await waitFor(async () => !/lock-outline-16/.test(await page.locator('[data-wc="share-button"]').first().innerHTML()), {message: 'people, not a lock'});
+    await dialog.locator('[data-wc="share-reset"]').waitFor();
+    await dialog.locator('[data-wc="share-reset"]').click();
+    await waitFor(async () => (await chosen(dialog.locator('[data-wc="share-workspace-members"]'))) === 'none', {message: 'closed again'});
+    assert.equal((await api(page, 'items.get-member-access', {'item-id': board.id}))['own?'], false);
+  });
+
+  await step('shares of the folder it is in: a box of their own, inherited from the folder, read-only', async () => {
+    await api(page, 'items.share', {'item-id': folderId, email: 'kim@example.com', role: 'editor'});
+    await page.keyboard.press('Escape');
+    await open();
+    const box = dialog.locator('[data-wc="share-inherited-list"]');
+    await box.waitFor();
+    assert.match(await box.innerText(), /Inherited from\s*Examples[\s\S]*kim@example\.com/);
+    assert.equal(await box.locator('[data-wc="share-role"]').getAttribute('aria-disabled'), 'true');
+    assert.equal(await chosen(box.locator('[data-wc="share-role"]')), 'editor');
+    assert.equal(await dialog.locator('[data-wc="share-list"]').filter({hasText: 'kim@example.com'}).count(), 0);
+  });
+
+  await step('a shared board: Workspace editors and viewers change, and Reset undoes it', async () => {
+    const bwShared = boardWrite({parent: ws['shared-section-id'], title: 'Team plan'});
+    await api(page, 'items.sync', {'workspace-id': w, items: [bwShared.item]});
+    await page.keyboard.press('Escape');
+    await goTo(bwShared.id);
+    await open();
+    await dialog.locator('[data-wc="share-workspace-editors"]').waitFor();
+    assert.equal(await chosen(dialog.locator('[data-wc="share-workspace-editors"]')), 'edit');
+    await choose(dialog.locator('[data-wc="share-workspace-editors"]'), 'comment');
+    await waitFor(async () => (await api(page, 'items.get-member-access', {'item-id': bwShared.id})).editors === 'comment', {message: 'saved'});
+    await dialog.locator('[data-wc="share-reset"]').click();
+    await waitFor(async () => (await chosen(dialog.locator('[data-wc="share-workspace-editors"]'))) === 'edit', {message: 'the roles again'});
   });
 });

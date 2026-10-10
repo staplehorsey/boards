@@ -482,8 +482,11 @@ pub async fn call(
                 // A first load: the whole workspace, built once for everyone loading it now.
                 if since == 0 {
                     let hidden = teams::hidden_roots(db, w, me).await?;
+                    // With per-item settings, what is hidden item by item (member_access.rs).
+                    let ctx = crate::member_access::Ctx::load(db, w, me).await?;
+                    let hidden_all = if ctx.has_rows() { Some(crate::member_access::hidden_items_in(db, &ctx).await?) } else { None };
                     let snapshot = opt_param::<bool>(&p, "snapshot?")?.unwrap_or(false);
-                    let res = st.loads.workspace(db, w, &hidden, snapshot, &headers).await?;
+                    let res = st.loads.workspace(db, w, &hidden, hidden_all.as_ref(), snapshot, &headers).await?;
                     crate::usage::egress(w, response_size(&res));
                     return Ok(res);
                 }
@@ -499,7 +502,14 @@ pub async fn call(
             // What's in a private team the user isn't in, or another member's
             // private section, stays out of their copy (by the lineage of
             // what changed).
-            let hidden: Vec<Uuid> = teams::hidden_roots(db, w, me).await?.into_iter().collect();
+            let ctx = crate::member_access::Ctx::load(db, w, me).await?;
+            if ctx.has_rows() && !changed.is_empty() {
+                // Per-item settings: item by item (member_access.rs).
+                let ids: Vec<Uuid> = changed.iter().map(|i| i.item_id).collect();
+                let out = crate::member_access::hidden_among(db, &ctx, &ids).await?;
+                changed.retain(|i| !out.contains(&i.item_id));
+            }
+            let hidden: Vec<Uuid> = if ctx.has_rows() { vec![] } else { ctx.hidden.iter().copied().collect() };
             if !hidden.is_empty() && !changed.is_empty() {
                 let ids: Vec<Uuid> = changed.iter().map(|i| i.item_id).collect();
                 let out: std::collections::HashSet<Uuid> = teams::within_roots(db, &ids, &hidden).await?.into_iter().map(|(id, _)| id).collect();
@@ -532,9 +542,14 @@ pub async fn call(
             sharing::require_item(&st, &item, &user, Role::Viewer).await?;
             let mut children = items::children(db, parent).await?;
             // Private teams' and other members' private sections stay out of a member's list.
-            let hidden = teams::hidden_roots(db, item.workspace_id, me).await?;
-            if !hidden.is_empty() {
-                children.retain(|c| !hidden.contains(&c.item_id));
+            let ctx = crate::member_access::Ctx::load(db, item.workspace_id, me).await?;
+            if ctx.has_rows() && ctx.role.is_some() {
+                // And what per-item settings close (member_access.rs).
+                let ids: Vec<Uuid> = children.iter().map(|c| c.item_id).collect();
+                let out = crate::member_access::hidden_among(db, &ctx, &ids).await?;
+                children.retain(|c| !out.contains(&c.item_id));
+            } else if !ctx.hidden.is_empty() {
+                children.retain(|c| !ctx.hidden.contains(&c.item_id));
             }
             json!(children)
         }
@@ -561,7 +576,7 @@ pub async fn call(
         }
         a @ ("items.share" | "items.list-shares" | "items.unshare" | "items.get-public-access" | "items.set-public-access" | "items.open-public" | "guests.leave-item"
             | "workspace.get-link-access" | "workspace.set-link-access"
-            | "items.list-shared-with-me") => sharing::call(&st, &user, a, &p).await?,
+            | "items.list-shared-with-me" | "items.list-inherited-shares" | "items.get-member-access" | "items.set-member-access" | "items.member-access-map") => sharing::call(&st, &user, a, &p).await?,
 
         other => return Err(ApiError::UnknownAction(other.to_string())),
     };

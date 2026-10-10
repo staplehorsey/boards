@@ -347,6 +347,7 @@
                                     :when (#{:folder :file :section :multipage} (:item-type item))]
                                 {:id (str (:item-id item)) :type (name (:item-type item))
                                  :parent (str (:parent-id item))
+                                 :access (some-> (:access item) name)
                                  :title (or (get-in item [:data :title]) (get-in item [:data :name]))
                                  :removed (some? (get-in item [:data :removed]))})))
              :presence (fn []

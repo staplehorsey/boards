@@ -373,6 +373,53 @@
         o (when id (items/get-item db id))]
     (if (and o (:deleted o)) (board-input/unset-input-object-id db) db)))
 
+;; ---------------------------------------------------------------------------
+;; Per-item members' access (server member_access.rs): what the user may do
+;; with an item and what is in it, where a setting says, instead of what their
+;; role gives: {item-id "none"|"view"|"comment"|"edit"} (items.member-access-map).
+
+(defn- access-of-words [words base]
+  (let [a (case words "edit" :readwrite "comment" :comment :read)
+        rank {:read 0 :comment 1 :readwrite 2}]
+    (if (< (rank a) (rank base 2)) a base)))
+
+(defn- member-access-of [m]
+  (into {} (map (fn [[k v]] [(uuid (name k)) v])) m))
+
+(defn- with-member-access
+  "`items` (all of a workspace's) with the access of the nearest setting over each."
+  [items]
+  (let [{:keys [member-access access]} @state]
+    (if (empty? member-access)
+      items
+      (let [by-id (into {} (map (juxt :item-id identity)) items)]
+        (mapv (fn [item]
+                (if (contains? container-types (:item-type item))
+                  (let [words (loop [id (:item-id item) n 0]
+                                (when (and id (< n 64))
+                                  (or (get member-access id) (recur (:parent-id (by-id id)) (inc n)))))]
+                    (cond-> item words (assoc :access (access-of-words words access))))
+                  item))
+              items)))))
+
+(defn apply-member-access
+  "The tree items of `db` take the access of the nearest setting up their tree,
+  or the user's."
+  [db]
+  (let [{:keys [member-access access]} @state]
+    (if (empty? member-access)
+      db
+      (reduce (fn [db item]
+                (if (contains? container-types (:item-type item))
+                  (let [words (loop [id (:item-id item) n 0]
+                                (when (and id (< n 64))
+                                  (or (get member-access id)
+                                      (recur (:parent-id (items/get-item db id)) (inc n)))))
+                        a (if words (access-of-words words access) access)]
+                    (if (= a (:access item)) db (items/upsert-item db (assoc item :access a))))
+                  db))
+              db (items/all-items db)))))
+
 (defn apply-remote-items
   "Merges items changed elsewhere (wire objects) into the store. `mode` :merged is what the server
   merged into our own write (not stale), :deleted what it kept deleted under our own write (the
@@ -410,7 +457,9 @@
       (queue! moved))
     (-> (dissoc db :sync/write-back)
         ;; The object whose text is being edited here was deleted by someone: the edit ends with it.
-        (end-edit-of-deleted))))
+        (end-edit-of-deleted)
+        ;; What came in takes the access of the members' settings over it.
+        (cond-> (and (seq (:member-access @state)) (seq others)) apply-member-access))))
 
 (flow/reg-event ::apply-remote-items apply-remote-items)
 
@@ -480,15 +529,19 @@
       (.then #(with-snapshot % (fn [] (fetch-sync workspace-id since false)))))))
 
 (defn load-items
-  "All items of `workspace-id` (items.sync from 0), as client items;
-  remembers them as what the server has."
+  "All items of `workspace-id` (items.sync from 0), as client items, with the
+  access the members' settings give (read with them, so nothing is written
+  where the user may only read); remembers them as what the server has."
   [workspace-id access]
-  (swap! state assoc :workspace-id workspace-id :guest-item nil :access access :known {} :pending {} :inflight [] :acked {} :on-server #{} :base {} :sent {} :stag 0)
-  (-> (fetch-sync workspace-id 0)
-      (.then (fn [^js body]
-               (note-stag! (aget body "stag"))
-               (let [items (mapv #(wire/wire->item % workspace-id access) (aget body "items"))]
-                 items)))))
+  (swap! state assoc :workspace-id workspace-id :guest-item nil :access access :known {} :pending {} :inflight [] :acked {} :on-server #{} :base {} :sent {} :stag 0
+         :member-access {})
+  (-> (js/Promise.all #js [(fetch-sync workspace-id 0)
+                           (-> (api/service! "items.member-access-map" {:workspace-id workspace-id}) (.catch (fn [_] {})))])
+      (.then (fn [^js both]
+               (let [body (aget both 0)]
+                 (swap! state assoc :member-access (member-access-of (aget both 1)))
+                 (note-stag! (aget body "stag"))
+                 (with-member-access (mapv #(wire/wire->item % workspace-id access) (aget body "items"))))))))
 
 (defn load-shared-items
   "The shared item `item-id` and what is in it, for a guest (items.sync-shared):

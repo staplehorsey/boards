@@ -11,6 +11,7 @@
   first; the server says (account event \"notifications\") when there are new
   ones. Without a server there are none, as in the reference run offline."
   (:require [app.api :as api]
+            [items.state :as items]
             [notifications.model :as model]
             [app.pane.layout.state]
             [app.root.state :as root]
@@ -142,8 +143,17 @@
   with the thread open, a task's page, or the board. Original: mIi."
   [db id]
   (let [n (some #(when (= id (:notification-id %)) %) (get-in db [::root :notifications]))]
-    (if (or (nil? n) (:removed n))
+    (cond
+      (or (nil? n) (:removed n))
       (assoc-in db [::root :selected-id] id)
+
+      ;; Something shared with the user from elsewhere (an invitation, its message the
+      ;; excerpt): its own address opens it, as the invitation's link does.
+      (and (= "share" (:notification-reason n)) (nil? (items/get-item db (uuid (str (:item-id n))))))
+      (do (js/setTimeout #(js/location.assign (str "/?item=" (:item-id n))) 0)
+          (set-read db [id] true))
+
+      :else
       (let [{:keys [board-id item-id thread-id item-type]} n
             target (if (= "task" item-type) item-id (or board-id item-id))]
         (-> db

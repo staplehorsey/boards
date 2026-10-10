@@ -171,6 +171,17 @@ struct Audience {
     user: Uuid,
     /// Section -> whether this member sees it.
     sections: HashMap<Uuid, bool>,
+    /// The workspace's per-item settings for this member (member_access.rs),
+    /// read once and again when they change; None: not read yet.
+    settings: Option<crate::member_access::Ctx>,
+}
+
+impl Audience {
+    /// Forgets what was read of sections and settings (they changed).
+    fn forget(&mut self) {
+        self.sections.clear();
+        self.settings = None;
+    }
 }
 
 impl Audience {
@@ -179,6 +190,13 @@ impl Audience {
         match self.root {
             Some(r) => lineage.contains(&r),
             None => {
+                if self.settings.is_none() {
+                    // (When the database can't say, as without settings.)
+                    self.settings = Some(crate::member_access::Ctx::load(&st.db, self.workspace, self.user).await.unwrap_or_default());
+                }
+                if let Some(ctx) = self.settings.as_ref().filter(|c| c.has_rows() && c.role.is_some()) {
+                    return ctx.access(lineage).is_some();
+                }
                 // Not under a section (the workspace's own items): seen.
                 let Some(at) = lineage.iter().position(|a| *a == self.workspace) else { return true };
                 if at == 0 {
@@ -369,8 +387,8 @@ impl Conn {
                 self.gone.insert(*c);
             }
             // Teams or members changed: what is hidden from this member may have.
-            Event::Account { event, .. } if self.root.is_none() && (event == "teams" || event == "members") => {
-                self.audience.sections.clear();
+            Event::Account { event, .. } if self.root.is_none() && (event == "teams" || event == "members" || event == "member-access") => {
+                self.audience.forget();
             }
             // The shares of the guest's item (or what it is in) changed
             // (sharing.rs): a guest whose access went (a link removed, a new
@@ -485,7 +503,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
         role,
         root,
         root_lineage,
-        audience: Audience { root, workspace, user, sections: HashMap::new() },
+        audience: Audience { root, workspace, user, sections: HashMap::new(), settings: None },
         gone: HashSet::new(),
         seen: crate::presence::Seen::new(connection),
         viewing,
@@ -600,7 +618,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                         Ok(None) | Err(_) => break,
                     }
                     // Joining or leaving a private team changes what is hidden.
-                    c.audience.sections.clear();
+                    c.audience.forget();
                     let _ = event;
                 }
             }

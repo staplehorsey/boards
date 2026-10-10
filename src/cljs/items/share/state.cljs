@@ -38,7 +38,7 @@
 (flow/reg-event ::shares-loaded (fn [db item-id shares] (assoc-in db [::shares item-id] (vec shares))))
 (flow/reg-event ::failed (fn [db message] (-> db (assoc ::error message) (dissoc ::busy?))))
 
-(declare load-link-access load-public)
+(declare load-link-access load-public load-member-access load-inherited-shares)
 
 (defn show-share-menu
   "Opens the Share dialog of item `item-id`, on `:initial-tab` (:share, or
@@ -52,7 +52,9 @@
                 (load-shares item-id)
                 (load-public item-id)
                 (load-link-access)
-                (load-access-requests item-id))
+                (load-access-requests item-id)
+                (load-member-access item-id)
+                (load-inherited-shares item-id))
       w (-> (members/load-members w) (members/load-stats w)))))
 
 (flow/reg-event ::show-share-menu show-share-menu)
@@ -71,12 +73,53 @@
 (flow/reg-event ::done (fn [db] (dissoc db ::busy?)))
 
 (flow/reg-event ::share-with-person
-                (fn [db item-id email role]
-                  (share! db item-id "items.share" {:item-id item-id :email email :role role})))
+                (fn [db item-id email role & [message]]
+                  (share! db item-id "items.share" (cond-> {:item-id item-id :email email :role role}
+                                                     (seq message) (assoc :message message)))))
 
 (flow/reg-event ::share-with-team
-                (fn [db item-id team-id role]
-                  (share! db item-id "items.share" {:item-id item-id :team-id team-id :role role})))
+                (fn [db item-id team-id role & [message]]
+                  (share! db item-id "items.share" (cond-> {:item-id item-id :team-id team-id :role role}
+                                                     (seq message) (assoc :message message)))))
+
+;; ---------------------------------------------------------------------------
+;; The shares of the folders an item is in (they apply to it too). Original:
+;; the share menu's "Inherited from" list (pTf).
+
+(flow/reg-sub ::inherited-shares (fn [db item-id] (get-in db [::inherited-shares item-id])))
+
+(defn load-inherited-shares [db item-id]
+  (-> (api/service! "items.list-inherited-shares" {:item-id item-id})
+      (.then #(flow/dispatch ::inherited-shares-loaded item-id %))
+      (.catch (fn [_] nil)))
+  db)
+
+(flow/reg-event ::inherited-shares-loaded (fn [db item-id shares] (assoc-in db [::inherited-shares item-id] (vec shares))))
+
+;; ---------------------------------------------------------------------------
+;; What the workspace's members may do with an item (server member_access.rs):
+;; {:kind "private"|"workspace" :editors :viewers :own? :inherited-from
+;; :can-change? :owner-id}. Original: the item policy's workspace access (UQa).
+
+(flow/reg-sub ::member-access (fn [db item-id] (get-in db [::member-access item-id])))
+
+(defn load-member-access [db item-id]
+  (-> (api/service! "items.get-member-access" {:item-id item-id})
+      (.then #(flow/dispatch ::member-access-loaded item-id %))
+      (.catch (fn [_] nil)))
+  db)
+
+(flow/reg-event ::load-member-access load-member-access)
+(flow/reg-event ::member-access-loaded (fn [db item-id m] (assoc-in db [::member-access item-id] m)))
+
+(flow/reg-event ::set-member-access
+                ;; `changes`: :editors and/or :viewers, or {:reset true}.
+                (fn [db item-id changes]
+                  (-> (api/service! "items.set-member-access" (assoc changes :item-id item-id))
+                      (.then (fn [_] (flow/dispatch ::done) (flow/dispatch ::load-member-access item-id)))
+                      (.catch #(flow/dispatch ::failed (message-of %))))
+                  (-> db (dissoc ::error) (assoc ::busy? true)
+                      (update-in [::member-access item-id] merge (dissoc changes :reset)))))
 
 ;; ---------------------------------------------------------------------------
 ;; Public access: anyone who opens the item's own address. Original: the share
@@ -104,11 +147,13 @@
                   (-> db (dissoc ::error) (assoc ::busy? true))))
 
 (flow/reg-event ::reset-public
-                ;; The item's own public access goes: the folder it is in decides again.
-                ;; Original: the share menu's Reset (QTf).
+                ;; The item's own settings go (its public access, its members' access): the
+                ;; folder it is in decides again. Original: the share menu's Reset (QTf).
                 (fn [db item-id]
-                  (-> (api/service! "items.set-public-access" {:item-id item-id :reset true})
-                      (.then (fn [_] (flow/dispatch ::done) (flow/dispatch ::load-public item-id)))
+                  (-> (js/Promise.all #js [(api/service! "items.set-public-access" {:item-id item-id :reset true})
+                                           (api/service! "items.set-member-access" {:item-id item-id :reset true})])
+                      (.then (fn [_] (flow/dispatch ::done) (flow/dispatch ::load-public item-id)
+                               (flow/dispatch ::load-member-access item-id)))
                       (.catch #(flow/dispatch ::failed (message-of %))))
                   (-> db (dissoc ::error) (assoc ::busy? true))))
 
@@ -239,15 +284,17 @@
     :people-outlined-16))
 
 (flow/reg-sub ::permission-inputs
-              (fn [{:keys [public links-allowed? team requests section workspace shares item]} _]
+              (fn [{:keys [public links-allowed? team requests section workspace shares item members]} _]
                 {:public public :links-allowed? links-allowed? :team-name (:name team) :requests requests :shares shares
-                 :private? (and section (= section (:private-section-id workspace)))
+                 ;; Private, unless a members' setting opened it to the workspace.
+                 :private? (and section (= section (:private-section-id workspace))
+                                (contains? #{nil "none"} (:editors members)))
                  :thing (str "this " (if (= :folder (:item-type item)) "folder" "board"))})
               (fn [item-id]
                 {:public [::public item-id] :links-allowed? [::links-allowed?] :requests [::access-requests item-id]
                  :team [:team.state.workspace-teams/section-team [::section-id item-id]]
                  :section [::section-id item-id] :workspace [:workspace.state.get/active-workspace]
-                 :shares [::shares item-id] :item [:items.state/item item-id]}))
+                 :shares [::shares item-id] :item [:items.state/item item-id] :members [::member-access item-id]}))
 
 (flow/reg-sub ::permission-summary (fn [m _] (permission-summary m)) (fn [item-id] [::permission-inputs item-id]))
 (flow/reg-sub ::permission-icon (fn [m _] (permission-icon m)) (fn [item-id] [::permission-inputs item-id]))
