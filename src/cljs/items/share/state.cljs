@@ -12,6 +12,7 @@
             [items.state :as items]
             [team.state.workspace-teams]
             [uni.flow :as flow]
+            [workspace.state.get]
             [workspace.state.members :as members]))
 
 (def modal-id ::share-dialog)
@@ -202,20 +203,51 @@
 
 (flow/reg-sub ::section-id section-id)
 
+(defn- permission-case
+  "Who can open the item, as the Share button tells it: anyone with its link,
+  a team's members, the people it is shared with beyond its owner, only its
+  owner (in their Private), or the workspace. Original: hgi."
+  [{:keys [public links-allowed? team-name private? shares]}]
+  (let [can (when links-allowed? ({"view" "view" "comment" "comment" "readwrite" "edit"} (:access public)))]
+    (cond can [:public can]
+          team-name [:team team-name]
+          (and private? (seq shares)) [:shared (count shares)]
+          private? [:private]
+          :else [:workspace])))
+
 (defn permission-summary
-  "What the Share button says about who can open the item: its public
-  access first, else a team's members, else the workspace's. Original: hgi."
-  [{:keys [public links-allowed? team-name requests]}]
-  (let [can (when links-allowed? ({"view" "view" "comment" "comment" "readwrite" "edit"} (:access public)))
+  "What the Share button's tooltip says about who can open the item, and the
+  requests for access waiting. Original: hgi."
+  [{:keys [requests thing] :or {thing "this board"} :as m}]
+  (let [[k x] (permission-case m)
         n (count requests)]
-    (cond-> (cond can (str "Current permissions: anyone with a link can " can)
-                  team-name (str "Current permissions: shared with " team-name " team members")
-                  :else "Current permissions: anyone in workspace can access")
+    (cond-> (case k
+              :public (str "Current permissions: anyone with a link can " x)
+              :team (str "Current permissions: shared with " x " team members")
+              :shared (str "Currently shared with " x " more")
+              :private (str "Current permissions: only you can access " thing)
+              "Current permissions: anyone in workspace can access")
       (pos? n) (str "\n" n " pending " (if (= 1 n) "request" "requests")))))
 
-(flow/reg-sub ::permission-summary
-              (fn [{:keys [public links-allowed? team requests]} _]
-                (permission-summary {:public public :links-allowed? links-allowed? :team-name (:name team) :requests requests}))
+(defn permission-icon
+  "The Share button's icon: a globe when anyone with the link can open the
+  item, a lock when only its owner can, else people. Original: hgi."
+  [m]
+  (case (first (permission-case m))
+    :public :globe-abstract-16
+    :private :lock-outline-16
+    :people-outlined-16))
+
+(flow/reg-sub ::permission-inputs
+              (fn [{:keys [public links-allowed? team requests section workspace shares item]} _]
+                {:public public :links-allowed? links-allowed? :team-name (:name team) :requests requests :shares shares
+                 :private? (and section (= section (:private-section-id workspace)))
+                 :thing (str "this " (if (= :folder (:item-type item)) "folder" "board"))})
               (fn [item-id]
                 {:public [::public item-id] :links-allowed? [::links-allowed?] :requests [::access-requests item-id]
-                 :team [:team.state.workspace-teams/section-team [::section-id item-id]]}))
+                 :team [:team.state.workspace-teams/section-team [::section-id item-id]]
+                 :section [::section-id item-id] :workspace [:workspace.state.get/active-workspace]
+                 :shares [::shares item-id] :item [:items.state/item item-id]}))
+
+(flow/reg-sub ::permission-summary (fn [m _] (permission-summary m)) (fn [item-id] [::permission-inputs item-id]))
+(flow/reg-sub ::permission-icon (fn [m _] (permission-icon m)) (fn [item-id] [::permission-inputs item-id]))

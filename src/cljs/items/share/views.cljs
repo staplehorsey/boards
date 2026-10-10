@@ -96,7 +96,9 @@
                     [(css "&:hover" {:background-color (v :gel-shade-strong)})]
                     class)}
    [:span {:class (css :display :inline-block :margin-right "4px" :vertical-align :bottom)}
-    [meta/item-icon item {:size (or icon-size 16) :padding 0}]]
+    ;; Its icon, or its type's (a folder's).
+    [meta/icon-frame {:icon-name (meta/default-icon-name item) :color (meta/icon-color item) :elevated? true
+                      :size (or icon-size 16) :padding 0}]]
    [:span {:class (css :overflow :hidden :text-overflow :ellipsis :white-space :nowrap "us-dae0b73e us-7abbff65 us-bc32e561")}
     (meta/display-label item)]])
 
@@ -702,7 +704,8 @@
                                :on-click #(if server?
                                             (flow/dispatch ::state/show-share-menu (:item-id item))
                                             (sync-views/prompt! :share (:item-id item)))}
-        [icon {:icon :person-add-outline-20}]
+        ;; Who can open it (hgi): a globe, a lock, or people.
+        [icon {:icon (if server? (<sub ::state/permission-icon (:item-id item)) :person-add-outline-20)}]
         "Share"
         (when requests
           [:span {:data-wc :share-requests-dot :aria-label "Requests for access"
