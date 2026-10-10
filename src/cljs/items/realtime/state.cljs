@@ -23,6 +23,7 @@
             [app.transit]
             [board.multiplayer.moves :as remote-moves]
             [board.multiplayer.smooth :as smooth]
+            [board.multiplayer.strokes :as strokes]
             [board.object.state.transient :as transient]
             [board.input.state :as board-input]
             [board.multiplayer.state :as mp]
@@ -624,7 +625,7 @@
   "The motion in a presence entry (`delta`: the fields it changes; `before`:
   the connection's state until now) into its tracks (board.multiplayer.smooth),
   stamped with the sender's time `t`, heard at `at`."
-  [connection before delta at]
+  [connection board-id before delta at]
   (let [t (:t delta)
         num? (fn [& xs] (every? number? xs))]
     (when (contains? delta :pos)
@@ -638,6 +639,17 @@
             (when (not= ids (get-in before [:moving :ids])) (smooth/end! connection :move))
             (smooth/push! connection :move t (if (num? x y) [x y] [0 0]) at))
           (smooth/end! connection :move))))
+    ;; Resizing (beyond the original): the selection's rect as it goes.
+    (when (contains? delta :resizing)
+      (let [{:keys [ids to]} (:resizing delta)
+            {:keys [x y width height]} to]
+        (if (and (seq ids) (num? x y width height))
+          (do (when (not= ids (get-in before [:resizing :ids])) (smooth/end! connection :resize))
+              (smooth/push! connection :resize t [x y width height] at))
+          (smooth/end! connection :resize))))
+    ;; A stroke being drawn (beyond the original): its points as they come.
+    (when (contains? delta :stroke)
+      (strokes/heard! connection board-id (:stroke delta) t at))
     (when (contains? delta :view)
       (let [{:keys [x y width height]} (:view delta)]
         (when (num? x y width height) (smooth/push! connection :view t [x y width height] at))))))
@@ -646,19 +658,20 @@
   "[connection user-id state] for a `presences` entry, its state the whole
   state now (merged with what came before unless the entry is `full`). A
   delta entry may leave out the user id, said with the whole state."
-  [at ^js p]
+  [at board-id ^js p]
   (let [connection (aget p "connection")
         raw (aget p "state")]
     (if (nil? raw)
       (do (swap! presence-states dissoc connection)
           (smooth/forget! connection)
+          (strokes/forget! connection)
           [connection nil nil])
       (let [delta (js->clj raw :keywordize-keys true)
             {before :state known-user :user-id} (get @presence-states connection)
             state (if (aget p "full") delta (merge before delta))
             state (into {} (remove (comp nil? val)) state)
             user-id (or (some-> (aget p "user-id") uuid) known-user)]
-        (track-motion! connection before (if (aget p "full") (merge (zipmap (keys before) (repeat nil)) delta) delta) at)
+        (track-motion! connection board-id before (if (aget p "full") (merge (zipmap (keys before) (repeat nil)) delta) delta) at)
         (swap! presence-states assoc connection {:state state :user-id user-id})
         [connection user-id state]))))
 
@@ -737,9 +750,11 @@
                       (flow/dispatch ::mp/set-watching (uuid (aget msg "board-id"))
                                      (if (= :readwrite (:access @state)) watching (max 0 (dec watching)))))
                     (when (seq others)
-                      (queue-presences! (uuid (aget msg "board-id")) (mapv (partial presence-entry at) others))
+                      (let [board-id (uuid (aget msg "board-id"))]
+                        (queue-presences! board-id (mapv (partial presence-entry at board-id) others)))
                       (smooth/handled!)))
       "left" (do (smooth/forget! (aget msg "connection"))
+                 (strokes/forget! (aget msg "connection"))
                  ;; (What was queued of it goes too: it would come back.)
                  (swap! presence-queue (fn [q] (mapv (fn [[b es]] [b (filterv #(not= (aget msg "connection") (first %)) es)]) q)))
                  (swap! presence-states dissoc (aget msg "connection"))
@@ -818,6 +833,7 @@
               (reset! presence-states {})
               (reset! presence-queue [])
               (smooth/forget-all!)
+              (strokes/forget-all!)
               (flow/dispatch ::mp/clear-presence)
               (flow/dispatch :board.multiplayer.moves/sync)
               (reconnect-later!))))))

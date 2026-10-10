@@ -19,6 +19,23 @@ await run('remote moves', async browser => {
     const body = await res.json();
     assert.ok(!body.result?.isError, JSON.stringify(body));
   };
+  // The screen point of board point (bx, by) on `page`: the pointer moved until the board point
+  // it is over (its presence) is that one.
+  const screenOf = async (page, bx, by) => {
+    let p = {x: bx, y: by + 48};
+    for (let i = 0; i < 5; i++) {
+      await page.mouse.move(p.x, p.y);
+      const at = await waitFor(() => page.evaluate(([x, y]) => {
+        const c = $CLJS.cljs.core, kw = (n, ns) => c.keyword(ns, n);
+        const db = c.deref($CLJS.uni.flow.app_db);
+        const pos = c.get_in(db, c.vector(kw('local', 'board.multiplayer.state'), c.get(db, kw('selected-item-id', 'items.state.select')), kw('pos')));
+        return pos && [c.get(pos, kw('x')), c.get(pos, kw('y'))];
+      }, [p.x, p.y]), {message: 'the pointer on the board'});
+      if (Math.abs(at[0] - bx) < 1 && Math.abs(at[1] - by) < 1) break;
+      p = {x: p.x + bx - at[0], y: p.y + by - at[1]};
+    }
+    return p;
+  };
   const transient = (page, pick) => page.evaluate(([board, pick]) => {
     const c = $CLJS.cljs.core, kw = (n, ns) => ns ? c.keyword(ns, n) : c.keyword(n);
     const db = c.deref($CLJS.uni.flow.app_db);
@@ -84,6 +101,66 @@ await run('remote moves', async browser => {
     assert.equal(xs[xs.length - 1], to, 'and rests where it is saved');
   });
 
+  // Beyond the original: a resize is shared as it goes (presence :resizing), and drawn every
+  // frame at the other side; before, it showed as the resize's writes came (some ten a second).
+  await step('a remote resize is drawn as it goes', async () => {
+    const note = (await objects(alice.page)).find(o => o.text === 'Nudge');
+    const {x, y, width, height} = note.rect;
+    await bob.page.evaluate(([board, id]) => {
+      const c = $CLJS.cljs.core, kw = (n, ns) => c.keyword(ns, n);
+      window.__sizes = [];
+      const frame = () => {
+        const o = c.get_in(c.deref($CLJS.uni.flow.app_db), c.vector(kw('objects', 'board.object.state.transient'), c.uuid(board), c.uuid(id)));
+        const r = o && c.get_in(o, c.vector(kw('data'), kw('rect')));
+        if (r) window.__sizes.push(c.get(r, kw('width')));
+        if (window.__sizes.length < 2000) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }, [boardId, note.id]);
+    // The top right handle of the selected note, up and right (away from the window's edges,
+    // where the view would pan).
+    await alice.page.mouse.move(x + width, y + 48);
+    await alice.page.mouse.down();
+    for (let i = 1; i <= 40; i++) { await alice.page.mouse.move(x + width + i * 5, y + 48 - i * 3); await alice.page.waitForTimeout(25); }
+    await alice.page.mouse.up();
+    await waitFor(async () => (await objects(bob.page)).find(o => o.id === note.id).rect.width > width + 150, {message: 'the resize at Bob'});
+    await bob.page.waitForTimeout(800);
+    const to = (await objects(bob.page)).find(o => o.id === note.id).rect.width;
+    const ws = await bob.page.evaluate(() => window.__sizes);
+    const sizes = new Set(ws.filter(w => w > width && w < to));
+    console.log(`resized ${width} → ${to}; Bob drew ${sizes.size} sizes between`);
+    assert.ok(sizes.size >= 20, 'drawn at many sizes on its way, not at each write only');
+    assert.equal(ws[ws.length - 1], to, 'and rests at the size saved');
+  });
+
+  // Beyond the original: a stroke shows as it is drawn (presence :stroke), and goes once saved.
+  await step('a remote stroke shows as it is drawn', async () => {
+    await bob.page.evaluate(() => {
+      window.__stroke = [];
+      const frame = () => {
+        const p = document.querySelector('[data-wc="remote-strokes"] path');
+        window.__stroke.push(p ? (p.getAttribute('d') || '').length : -1);
+        if (window.__stroke.length < 3000) requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+    await alice.page.keyboard.press('Escape');
+    await tool(alice.page, 'Freehand drawing');
+    await alice.page.mouse.move(200, 700);
+    await alice.page.mouse.down();
+    for (let i = 1; i <= 40; i++) { await alice.page.mouse.move(200 + i * 10, 700 + 40 * Math.sin(i / 4)); await alice.page.waitForTimeout(25); }
+    const during = await bob.page.evaluate(() => window.__stroke.slice());
+    await alice.page.mouse.up();
+    // (Escape leaves the freehand tool; the first one may only deselect.)
+    await alice.page.keyboard.press('Escape');
+    await alice.page.keyboard.press('Escape');
+    await waitFor(async () => (await objects(bob.page)).some(o => o.type === 'freehand'), {message: 'the stroke saved at Bob'});
+    await waitFor(() => bob.page.evaluate(() => !document.querySelector('[data-wc="remote-strokes"] path')), {message: 'the drawn stroke goes'});
+    const lengths = new Set(during.filter(l => l > 0));
+    console.log(`Bob drew the stroke growing through ${lengths.size} lengths before it was saved`);
+    assert.ok(lengths.size >= 5, 'drawn as it grows');
+  });
+
   // docs/REALTIME.md: others' moves are played back between their messages, and a dropped
   // object stays where it is drawn until the move's result comes (it went back to where it
   // started, then jumped to where it was dropped).
@@ -103,10 +180,11 @@ await run('remote moves', async browser => {
       };
       requestAnimationFrame(frame);
     }, [boardId, id]);
-    // Alice's canvas starts 48 px down (the title bar): grab the middle of the note.
-    await alice.page.mouse.move(x + width / 2, y + height / 2 + 48);
+    // The middle of the note on Alice's screen (her view may have moved).
+    const at = await screenOf(alice.page, x + width / 2, y + height / 2);
+    await alice.page.mouse.move(at.x, at.y);
     await alice.page.mouse.down();
-    for (let i = 1; i <= 30; i++) { await alice.page.mouse.move(x + width / 2 + i * 10, y + height / 2 + 48); await alice.page.waitForTimeout(16); }
+    for (let i = 1; i <= 30; i++) { await alice.page.mouse.move(at.x + i * 10, at.y); await alice.page.waitForTimeout(16); }
     await alice.page.mouse.up();
     await waitFor(async () => (await objects(bob.page)).find(o => o.id === id).rect.x > x + 250, {message: 'the move saved at Bob'});
     await bob.page.waitForTimeout(800);

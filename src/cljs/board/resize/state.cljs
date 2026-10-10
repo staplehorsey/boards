@@ -20,6 +20,7 @@
             [board.guides.state.alignment :as alignment]
             [board.guides.state.spacing :as spacing]
             [board.group.state :as group]
+            [board.multiplayer.state :as mp]
             [board.object.state.add :as object-add]
             [board.resize.model :refer [align opposite anchor-rendered content-min-size fits? from-left-or-top? with-content-min]]
             [board.resize.state.info :as info]
@@ -121,24 +122,33 @@
   (fn [_db resized _initial _ctx] (get-in resized [:data :object-type])))
 (defmethod adjust-resized :default [_ resized _ _] resized)
 
+(defn resized
+  "`current` (an object) resized to `new-rect` and drawn again, as a resize
+  leaves it (nil where its content doesn't fit, with its aspect locked);
+  `object` is the object as the resize found it. Changes nothing: others'
+  resizes are drawn with it (board.multiplayer.moves). Original: Y9e."
+  [db current object new-rect & [prepare ctx]]
+  (let [sized (-> (cond-> current prepare prepare)
+                  (assoc-in [:data :rect] new-rect)
+                  on-resize)
+        ;; A shape resized from the left or top keeps room for its text; with
+        ;; its aspect locked, it doesn't resize where the text won't fit (zUe).
+        left-top? (and ctx (from-left-or-top? ctx))
+        content-min (when left-top? (content-min-size sized))
+        unfit? (and (:lock-aspect? ctx) (not (fits? new-rect content-min)))
+        new-rect (if (:lock-aspect? ctx) new-rect (with-content-min new-rect content-min ctx))]
+    (when-not unfit?
+      (-> (assoc-in sized [:data :rect] new-rect)
+          (render/render-object (placeholder/render-context db (:parent-id object)))
+          (anchor-rendered new-rect ctx)
+          (as-> r (adjust-resized db r object ctx))))))
+
 (defn- resize-object
   "Original: Y9e."
   [db object new-rect & [prepare ctx]]
   (if-let [current (get-in db [:items (:parent-id object) :woc :items (:item-id object)])]
-    (let [sized (-> (cond-> current prepare prepare)
-                    (assoc-in [:data :rect] new-rect)
-                    on-resize)
-          ;; A shape resized from the left or top keeps room for its text; with
-          ;; its aspect locked, it doesn't resize where the text won't fit (zUe).
-          left-top? (and ctx (from-left-or-top? ctx))
-          content-min (when left-top? (content-min-size sized))
-          unfit? (and (:lock-aspect? ctx) (not (fits? new-rect content-min)))
-          new-rect (if (:lock-aspect? ctx) new-rect (with-content-min new-rect content-min ctx))
-          resized (-> (assoc-in sized [:data :rect] new-rect)
-                      (render/render-object (placeholder/render-context db (:parent-id object)))
-                      (anchor-rendered new-rect ctx)
-                      (as-> r (adjust-resized db r object ctx)))]
-      (if (or unfit? (= resized current))
+    (let [resized (resized db current object new-rect prepare ctx)]
+      (if (or (nil? resized) (= resized current))
         db
         (-> (upd/update-object db resized)
             (object-add/sync-children resized :resizing? true)
@@ -160,7 +170,7 @@
 ;; ---------------------------------------------------------------------------
 ;; Dragging a handle
 
-(defn- scale-rect
+(defn scale-rect
   "`r` (inside `from`) placed the same way inside `to`, on whole pixels (the
   corner rounded down, the size up)."
   [r from to]
@@ -309,7 +319,13 @@
                                                :grid-size (flow/sub db :board.grid.state/grid-size vk))))
           db' (-> (info/set-resize-info db vk (assoc resize-info :prev-pos pos :lock-aspect? shift?
                                                      :symmetric? symmetric? :new-sel-rect new-sel))
-                  (set-resizing-object-ids (map :item-id objects)))]
+                  (set-resizing-object-ids (map :item-id objects))
+                  ;; Shared as it goes, for the others to draw (board.multiplayer.moves).
+                  (mp/resize-update! {:ids (into [] (comp (remove #(= :connector (get-in % [:data :object-type])))
+                                                          (map (comp str :item-id)))
+                                                 objects)
+                                      :from sel-rect :to new-sel :horiz horiz :vert vert
+                                      :symmetric? (boolean symmetric?) :lock-aspect? (boolean (or shift? (every? lock-aspect? objects)))}))]
       (if (= pos start-pos)
         db
         (reduce (fn [db object]
@@ -342,6 +358,7 @@
                      db (remove group/auto-group-drag-only? objects))]
       (-> (info/clear-resize-info db vk)
           (set-resizing-object-ids nil)
+          (mp/resize-end!)
           (undo/reg-checkpoint :operation :undo/resize)))
     db))
 
@@ -353,7 +370,8 @@
   (if-let [{:keys [objects nested]} (info/resize-info db vk)]
     (-> (reduce (fn [db o] (reroute-connectors (upd/update-object db o) o)) db (concat objects nested))
         (info/clear-resize-info vk)
-        (set-resizing-object-ids nil))
+        (set-resizing-object-ids nil)
+        (mp/resize-end!))
     db))
 
 (flow/reg-event ::resize-cancel resize-cancel)

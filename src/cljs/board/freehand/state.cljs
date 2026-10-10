@@ -14,6 +14,7 @@
             [app.transit :as transit]
             [board.freehand.model :as model]
             [board.hover.state :as hover]
+            [board.multiplayer.state :as mp]
             [board.object.state.default-style :as default-style]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
@@ -158,6 +159,23 @@
     (placeholder/update-placeholder-object db {:item-id id :parent-id file-id :item-type :object :data data}
                                            :visible? true)))
 
+;; The stroke being drawn is shared as it grows (board.multiplayer.state/stroke-update!):
+;; its last `shared-points` points, each message, with the index of the first: the
+;; messages overlap, so one the server gathers with the next (two in a tick) loses
+;; no point, while each stays small (~200 bytes) at up to 60 a second. (Further
+;; behind, as those who only watch a crowded board hear it, a gap is drawn straight.)
+(def ^:private shared-points 16)
+
+(defn- r1 [n] (/ (js/Math.round (* 10 n)) 10))
+
+(defn- share-stroke [db {:keys [id kind color deco points]}]
+  (if (= :lasso kind)
+    db
+    (let [n (count points)
+          from (max 0 (- n shared-points))]
+      (mp/stroke-update! db {:id (str id) :kind kind :color color :deco deco :from from
+                             :pts (mapv (fn [{:keys [x y]}] [(r1 x) (r1 y)]) (subvec points from))}))))
+
 (defn draw-start
   "Starts a stroke at board point `pos`. Original: draw-start (RPg)."
   [db {:keys [file-id]} pos]
@@ -171,7 +189,8 @@
                  :points [pos]
                  :path (unipath/Unipath.fromPoints (clj->js [pos]))}]
     (-> (assoc db ::drawing drawing)
-        (show-stroke file-id drawing))))
+        (show-stroke file-id drawing)
+        (share-stroke drawing))))
 
 (defn draw-move
   "Extends the stroke to `pos`: the last few points are smoothed (catmull-rom)
@@ -185,7 +204,7 @@
                                                                     :from (max (- (.-segmentCount path) 3) 0)})
                                                  (:x pos) (:y pos))))]
       (cond-> (assoc db ::drawing drawing)
-        moved? (show-stroke file-id drawing)))
+        moved? (-> (show-stroke file-id drawing) (share-stroke drawing))))
     db))
 
 (defn- freehand-object? [object] (= :freehand (get-in object [:data :object-type])))
@@ -195,7 +214,7 @@
   Original: draw-finish (YPg)."
   [db {:keys [file-id] :as vk}]
   (if-let [{:keys [points kind id path color deco]} (::drawing db)]
-    (let [db (-> (dissoc db ::drawing) (placeholder/update-placeholder-object nil))]
+    (let [db (-> (dissoc db ::drawing) (placeholder/update-placeholder-object nil) (mp/stroke-end!))]
       (cond
         (= :lasso kind)
         (selection/select-objects-in-path db vk (.withClosed ^js path true) :filter-f freehand-object?)

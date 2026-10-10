@@ -26,6 +26,7 @@
             [board.object.state.move :as move]
             [board.object.state.moving :as moving]
             [board.object.state.transient :as transient]
+            [board.resize.state :as resize]
             [geom.rect :as rect]
             [uni.flow :as flow]))
 
@@ -145,6 +146,80 @@
 
 (defn- locally-moving [db] (or (:all-ids (moving/fast-move db)) #{}))
 
+;; ---------------------------------------------------------------------------
+;; Others' resizes (beyond the original, which shows a resize once saved): the
+;; resized objects are drawn every frame at the selection's rect as it is played
+;; back (its :resize track), each resized as a resize here would resize it from
+;; where it was when the resize began (board.resize.state/resized), into the
+;; render copy only. The resize writes as it goes; what it writes is drawn over
+;; until the resize ends, plays out, and its result is in (or `hold-ms` passed).
+
+(defn- resizes-now
+  "{connection [file-id resizing]} of everyone's resizes."
+  [db]
+  (into {} (for [[file-id users] (::mp/mp db)
+                 [connection {:keys [resizing]}] users
+                 :when resizing]
+             [connection [file-id resizing]])))
+
+(defn- resize-begun [db file-id {:keys [ids from]}]
+  (let [objects (into {} (for [id ids :let [o (item db file-id id)] :when (movable? o)] [id o]))]
+    (when (seq objects) {:file-id file-id :ids ids :from from :start-objects objects})))
+
+(defn- resize-to
+  "Draws the objects of resize `r` at the selection rect `to`."
+  [db {:keys [from start-objects info] :as r} to]
+  (if (or (nil? to) (= to (:to r)))
+    [r db]
+    (let [ctx (assoc (select-keys info [:horiz :vert :symmetric? :lock-aspect?])
+                     :objects (vals start-objects) :sel-rect from :new-sel-rect to)]
+      [(assoc r :to to)
+       (reduce-kv (fn [db _ o]
+                    (if-let [sized (resize/resized db o o (resize/scale-rect (get-in o [:data :rect]) from to) nil ctx)]
+                      (transient/upsert db sized)
+                      db))
+                  db start-objects)])))
+
+(defn- resize-result-in?
+  "Whether resized objects are saved at the size the resize drew them, or gone."
+  [db {:keys [file-id start-objects]}]
+  (some (fn [[id o]]
+          (let [saved (item db file-id id)]
+            (or (nil? saved) (:deleted saved)
+                (not= (get-in saved [:data :rect]) (get-in o [:data :rect])))))
+        start-objects))
+
+(defn- rect-of [[x y w h]] (when (and (number? w) (number? h) (pos? w) (pos? h)) {:x x :y y :width w :height h}))
+
+(defn- sync-resizes [db at]
+  (let [wanted (resizes-now db)
+        [db known]
+        (reduce (fn [[db known] [connection {:keys [ids ending] :as r}]]
+                  (let [w (get wanted connection)
+                        same? (and w (= ids (:ids (second w))))]
+                    (cond
+                      (or same? (and (nil? w) (smooth/moving? connection :resize at)))
+                      (let [[r db] (resize-to db (cond-> r same? (assoc :info (second w)))
+                                              (or (rect-of (smooth/value connection :resize at)) (:to (second w))))]
+                        [db (assoc known connection (cond-> r (not same?) (assoc :ending (or ending at))))])
+                      ;; Ended: held where drawn until the result is in.
+                      (and (nil? w) (not (resize-result-in? db r)) (< (- at (or ending at)) hold-ms))
+                      [db (assoc known connection (assoc r :ending (or ending at)))]
+                      :else [(restore db {:file-id (:file-id r) :all-ids (set (keys (:start-objects r)))
+                                          :start-objects (:start-objects r)})
+                             known])))
+                [db {}] (::resizes db))
+        [db known] (reduce (fn [[db known] [connection [file-id resizing]]]
+                             (if (contains? known connection)
+                               [db known]
+                               (if-let [r (resize-begun db file-id resizing)]
+                                 (let [[r db] (resize-to db (assoc r :info resizing)
+                                                         (or (rect-of (smooth/value connection :resize at)) (:to resizing)))]
+                                   [db (assoc known connection r)])
+                                 [db known])))
+                           [db known] wanted)]
+    (assoc db ::resizes known)))
+
 (defn sync-moves
   "Makes the objects on the board follow the moves in the presence at local
   time `at` (now when not given): new moves start, running ones go to their
@@ -164,7 +239,8 @@
                        (let [[m db] (move-to db m (drawn-delta connection (:delta (second w)) at))]
                          [db (assoc known connection (assoc e :m m :ending nil)) settles])
                        ;; Ended (or another move began): the end plays out, then it waits for the result.
-                       (and (nil? w) (smooth/moving? connection :move at))
+                       ;; (A press that moved nothing, a click, is over at once.)
+                       (and (nil? w) (smooth/moving? connection :move at) (not= [0 0] (smooth/last-value connection :move)))
                        (let [[m db] (move-to db m (drawn-delta connection (:delta m) at))]
                          [db (assoc known connection (assoc e :m m :ending (or ending at))) settles])
                        (and (nil? w) (not (result-in? db m)) (< (- at (or ending at)) hold-ms)
@@ -193,7 +269,8 @@
                                        :else (let [[m db] (move-to db m {:x (* (:x from) (- 1 f)) :y (* (:y from) (- 1 f))})]
                                                [db (assoc settles k {:m m :from from :t0 t0})]))))
                                  [db settles] settles)]
-     (assoc db ::moves known ::settles settles))))
+     (-> (assoc db ::moves known ::settles settles)
+         (sync-resizes at)))))
 
 (flow/reg-event ::sync sync-moves)
 
@@ -201,12 +278,17 @@
   "Draws others' moves and the settles again where they are (the items they
   move have just been put into the render copy as saved)."
   [db]
-  (reduce (fn [db {:keys [m]}] (place db m)) db (concat (vals (::moves db)) (vals (::settles db)))))
+  (as-> (reduce (fn [db {:keys [m]}] (place db m)) db (concat (vals (::moves db)) (vals (::settles db)))) db
+    (reduce (fn [db [connection r]]
+              (let [to (:to r)
+                    [r db] (resize-to db (dissoc r :to) to)]
+                (assoc-in db [::resizes connection] r)))
+            db (::resizes db))))
 
 (defn busy?
   "Whether moves or settles are drawn: frames should go on."
   [db]
-  (boolean (or (seq (::moves db)) (seq (::settles db)))))
+  (boolean (or (seq (::moves db)) (seq (::settles db)) (seq (::resizes db)))))
 
 (defn settle-changes
   "Objects others changed (`before`: {id the render copy drawn before}) that
@@ -215,7 +297,9 @@
   to be a move (it is drawn as one)."
   [db file-id before]
   (let [at (smooth/now)
-        busy (into (locally-moving db) (mapcat (comp :all-ids :m val)) (::moves db))
+        busy (-> (locally-moving db)
+                 (into (mapcat (comp :all-ids :m val)) (::moves db))
+                 (into (mapcat (comp keys :start-objects val)) (::resizes db)))
         editing (flow/sub db :board.input.state/input-object-id)]
     (reduce-kv
      (fn [db id was]
