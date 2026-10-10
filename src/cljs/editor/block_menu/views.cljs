@@ -13,8 +13,18 @@
   []
   (js/setTimeout #(when-let [place! (:place-caret! @selection-dom/current)] (place!)) 0))
 
+(def ^:private elsewhere-kinds
+  "The kinds whose choice gives the keyboard to something else (a table's cell, the templates, the
+  link menu) or opens another item: the doc doesn't take it back."
+  #{:table :template :external-link :board :doc :folder})
+
+(defn- chosen!
+  "After `kind` was chosen: the doc has the keyboard again, unless the kind took it elsewhere."
+  [kind]
+  (when-not (elsewhere-kinds kind) (done!)))
+
 (defn- search-field [vk query selected]
-  (let [choose! (fn [kind] (flow/dispatch-sync ::state/choose vk kind) (done!))
+  (let [choose! (fn [kind] (flow/dispatch-sync ::state/choose vk kind) (chosen! kind))
         close! (fn [] (flow/dispatch-sync ::state/cancel vk) (done!))
         slash? (:slash? (<sub ::state/open))
         move! (fn [delta]
@@ -46,7 +56,7 @@
          [:div {:data-wc "block-menu-backdrop" :on-mouse-down #(do (flow/dispatch ::state/close) (done!))
                 :style {:position :fixed :inset 0 :z-index 499}}]
          [slash-views/panel {:header [search-field vk query selected] :options (state/matches @query) :selected @selected
-                             :on-choose #(do (flow/dispatch-sync ::state/choose vk %) (done!))
+                             :on-choose #(do (flow/dispatch-sync ::state/choose vk %) (chosen! %))
                              :style {:position :fixed :left (- (.-x r) 6) :top (- (.-top r) 5)}}]]))))
 
 (defn menu
