@@ -71,10 +71,11 @@
 
 ;; Back and Forward: the item the address names opens (its address is in the bar already).
 (defonce ^:private history-listener
-  (.addEventListener js/window "popstate"
+  (when (exists? js/window)
+   (.addEventListener js/window "popstate"
                      (fn [_]
                        (when-let [route (router/url->route (str js/location.pathname js/location.search))]
-                         (flow/dispatch :red.router/go route)))))
+                         (flow/dispatch :red.router/go route))))))
 
 (flow/reg-sub ::anchor-block-id (fn [db _] (::anchor-block-id db)))
 
