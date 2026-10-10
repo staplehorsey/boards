@@ -4,7 +4,7 @@
 // to a board asks for it, and the board's editors answer in the Share dialog.
 //
 //   BOARDS_URL=http://localhost:8697 node tests/server/link-password-ui.mjs
-import {BASE, api, assert, login, run, step, waitFor} from './lib.mjs';
+import {BASE, api, assert, login, run, step, waitFor, choose} from './lib.mjs';
 
 await run('link passwords and access requests UI', async browser => {
   const alice = await login(browser, 'LinkAlice');
@@ -16,7 +16,7 @@ await run('link passwords and access requests UI', async browser => {
     boardId = await page.evaluate(() => window.__boards.selectedId());
     await page.locator('[data-wc="share-button"]').click();
     await dialog(page).waitFor();
-    await dialog(page).locator('[data-wc="share-public-access"]').selectOption('view');
+    await choose(dialog(page).locator('[data-wc="share-public-access"]'), 'view');
     // Short passwords are refused before they are sent.
     await dialog(page).locator('[data-wc="share-link-password"]').fill('short');
     assert.ok(await dialog(page).locator('[data-wc="share-save-password"]').isDisabled());

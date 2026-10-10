@@ -144,7 +144,10 @@ await run('multipage', async browser => {
 
   await step('Add page on a board makes it a tabbed folder with the new page', async () => {
     await section(a);
+    const before = await a.evaluate(() => window.__boards.selectedId());
     await a.locator('[id^=navbar]').getByText('Untitled board', {exact: true}).first().click();
+    // The click opens the board a moment later: wait for it, rather than read what was open before.
+    await waitFor(async () => (await a.evaluate(() => window.__boards.selectedId())) !== before, {message: 'the board opened'});
     const board = await a.evaluate(() => window.__boards.selectedId());
     await a.getByRole('button', {name: /actions|more/i}).first().click();
     await a.locator('[data-wc=add-page-submenu]').click();

@@ -26,11 +26,12 @@ export async function playCase(page, settle, c, {record = false} = {}) {
   const diffs = [];
   for (const step of c.steps) {
     if (step.type !== undefined) await page.keyboard.type(step.type, {delay: 15});
+    else if (step.click) await page.locator(step.click).first().click();
     else await page.keyboard.press(step.press);
     await settle();
     const d = await page.evaluate(readDoc);
     if (record) { step.blocks = d.blocks; step.selection = d.selection; continue; }
-    const label = step.type !== undefined ? `type ${JSON.stringify(step.type)}` : `press ${step.press}`;
+    const label = step.type !== undefined ? `type ${JSON.stringify(step.type)}` : step.click ? `click ${step.click}` : `press ${step.press}`;
     if (JSON.stringify(d.blocks) !== JSON.stringify(step.blocks))
       diffs.push(`${label}: blocks ${JSON.stringify(d.blocks)}, expected ${JSON.stringify(step.blocks)}`);
     if (JSON.stringify(d.selection) !== JSON.stringify(step.selection))

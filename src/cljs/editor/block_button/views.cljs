@@ -42,19 +42,25 @@
 
 (defn handle
   "The handle of block `block-id` (of type `tag`) of doc `editor-id`; the one
-  of the block the pointer is at is the darker."
-  [editor-id block-id tag pointer? in-callout?]
+  of the block the pointer is at is the darker. An empty paragraph's is the
+  blue Add block button, 36px left of the text. Original: fWf (\"Add block\" for
+  an empty block, else \"Change block\")."
+  [editor-id block-id tag pointer? in-callout? & {:keys [empty?]}]
   [:span {:content-editable false :data-wc "block-handle" :role "button" :tab-index 0 :draggable true
-          :aria-label "Change block" :aria-description "Change block"
-          :style {:position :absolute :left (if in-callout? "-68px" "-28px") :top "3px" :width "20px" :height "20px" :user-select :none
-                  :color (if pointer? "var(--us-fg-subtler-5522f09d)" "var(--us-fg-subtlest-275828fc)") :cursor :pointer}
+          :aria-label (if empty? "Add block" "Change block") :aria-description (if empty? "Add block" "Change block")
+          :style (if empty?
+                   {:position :absolute :left (if in-callout? "-76px" "-36px") :top 0 :width "32px" :height "26px" :user-select :none
+                    :display :flex :align-items :center :justify-content :center
+                    :color "var(--us-fg-accent-blue-5536ed72)" :cursor :pointer}
+                   {:position :absolute :left (if in-callout? "-68px" "-28px") :top "3px" :width "20px" :height "20px" :user-select :none
+                    :color (if pointer? "var(--us-fg-subtler-5522f09d)" "var(--us-fg-subtlest-275828fc)") :cursor :pointer})
           :on-mouse-down (fn [_] (reset! taken (dragged-ids editor-id block-id)))
           :on-click (fn [^js e]
                       (.stopPropagation e)
-                      (flow/dispatch ::menu/open editor-id block-id))
+                      (flow/dispatch (if empty? ::menu/open-insert ::menu/open) editor-id block-id))
           :on-drag-start (fn [^js e]
                            (set! (.-effectAllowed (.-dataTransfer e)) "move")
                            (.setData (.-dataTransfer e) "text/plain" "")
                            (flow/dispatch-sync ::reorder/drag-start editor-id (or @taken [block-id])))
           :on-drag-end (fn [_] (flow/dispatch ::reorder/drag-end))}
-   [icon/icon {:icon (icons tag :text-paragraph-20)}]])
+   [icon/icon {:icon (if empty? :add-square-outline-20 (icons tag :text-paragraph-20))}]])

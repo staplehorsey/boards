@@ -30,7 +30,7 @@
 (flow/reg-sub ::deleted-attachments
               ;; Original: TUe over the board's objects.
               (fn [children _vk] (vec (filter deleted-media? (vals children))))
-              (fn [vk] [:items.state/parent-children (:file-id vk)]))
+              (fn [vk] [:items.state/children-of-kind (:file-id vk) :object :attachment]))
 
 (defn- notice
   "The notice: an icon and the message over the attachment's rect. Original: kKh."

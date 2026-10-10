@@ -3,7 +3,7 @@
 // "Shared with you" tree; links and the Share dialog make shares too.
 //
 //   BOARDS_URL=http://localhost:8297 node tests/server/sharing.mjs
-import {BASE, api, assert, editing, email, login, objects, run, step, tool, waitFor} from './lib.mjs';
+import {BASE, api, assert, editing, email, login, objects, run, step, tool, waitFor, choose} from './lib.mjs';
 
 const account = page => page.evaluate(() => window.__boards.account());
 const addSticky = async (token, boardId, text) => {
@@ -61,7 +61,7 @@ await run('sharing', async browser => {
     await page.locator('[data-wc="share-add-person"]').click();
     await waitFor(async () => (await page.locator('[data-wc="share-row"]').count()) === 2, {message: 'two shares'});
     // Anyone with a link: the board's own address opens for anyone.
-    await page.locator('[data-wc="share-public-access"]').selectOption('view');
+    await choose(page.locator('[data-wc="share-public-access"]'), 'view');
     await waitFor(async () => (await api(page, 'items.get-public-access', {'item-id': boardId})).access === 'view', {message: 'public access on'});
     const link = await page.locator('[data-wc="share-link"]').inputValue();
     assert.ok(link.endsWith(new URL(await page.locator('[data-wc="share-board-link"]').inputValue()).pathname), link);

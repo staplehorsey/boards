@@ -80,8 +80,11 @@
   [object lookup]
   (some-> lookup (#(% (get-in object [:data :head-id]))) :data :table-style))
 
-(defn- header-cell? [data head row-index]
-  (and (not (:adding? data)) (not= :hide (:deco head)) (zero? row-index)))
+(defn- header-cell?
+  "Whether a cell is the header's: the first row, unless the header is hidden. A table being
+  dragged out shows its header too, as the original's placeholder does."
+  [_data head row-index]
+  (and (not= :hide (:deco head)) (zero? row-index)))
 
 (defn- cell-look
   "How a cell of the table draws: {:fill? :color :alt?}. The header is silver

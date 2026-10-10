@@ -4,7 +4,11 @@
   (main.js:338545-338610), and the shared bar pieces Qme, Fme, yme, jX, gX
   (main.js:237645-237800, 458609-458700)."
   (:require ["react-dom" :as react-dom]
+            [account.avatar.state]
             [account.userevent.state :as userevent]
+            [app.views.snacks]
+            [common.avatar]
+            [common.elevated]
             [app.pane.views :as pane-views]
             [common.menu :as menu]
             [items.state.select]
@@ -14,6 +18,7 @@
             [board.actionbar.state :as actionbar]
             [board.contextbar.views.controls]
             [board.grid.state]
+            [board.history.hide]
             [board.history.restore]
             [board.image.crop.editing :as crop-editing]
             [board.history.state :as history]
@@ -185,105 +190,222 @@
 
 ;; ---------------------------------------------------------------------------
 ;; History mode (the time machine's bar). Original: PSh with KSh, NSh, BSh,
-;; CSh, DSh, ESh and HSh.
+;; CSh, DSh, ESh and HSh, and the timeline's parts ($Yi, aZi, YYi, JYi/IYi,
+;; BYi/wYi, vYi with lYi; main.js:338057-338470, 501207-501300).
 
-(defn- change-title [{:keys [time]}]
-  (when time (.toLocaleString (js/Date. time))))
+(defn- sorted-ktags
+  "The changes' ktags, oldest first."
+  [pane-id]
+  (vec (sort (map :ktag (<sub ::history/changes pane-id)))))
+
+(defn- ktag-pos
+  "Where change `ktag` sits on the timeline, 0 (oldest) to 1 (newest).
+  Original: rSh (by ktag; here by the change's place among those loaded)."
+  [ktags ktag reverse?]
+  (let [n (count ktags)
+        i (or (first (keep-indexed (fn [i k] (when (= k ktag) i)) ktags)) 0)]
+    (if (< 1 n) (/ i (dec n)) (if reverse? 1 0))))
+
+(defn- pos-ktag
+  "The change at timeline position `x` (0 to 1). Original: sSh."
+  [ktags x]
+  (when (seq ktags)
+    (nth ktags (js/Math.round (* x (dec (count ktags)))))))
+
+(defn- frac
+  "The pointer's place along element `el`, 0 to 1. Original: UXi."
+  [^js el ^js e]
+  (let [r (.getBoundingClientRect el)]
+    (max 0 (min 1 (/ (- (.-clientX e) (.-left r)) (max 1 (.-width r)))))))
+
+(defn- x-of
+  "The playhead's left for position `pos` on element `el` (its 16px fit in).
+  Original: SXi."
+  [^js el pos]
+  (* pos (- (.-width (.getBoundingClientRect el)) 16)))
+
+(defn- transition
+  "Original: NXi."
+  [speed]
+  (if speed (str speed "ms linear") "100ms"))
+
+(defn- progress-track
+  "The 4px track with the runs of changes drawn in their authors' colors.
+  Original: YYi (the track and how much is loaded) with JYi/IYi (the runs)."
+  [pane-id ktags]
+  ;; Until the whole log is in (or while it can't be read) a gel runs along the track.
+  (let [loading? (or (<sub ::history/loading? pane-id) (<sub ::history/unavailable? pane-id))
+        reverse? (<sub ::history/reverse-mode? pane-id)
+        n (count ktags)
+        index (zipmap ktags (range))
+        segments (history/timeline-segments (sort-by :ktag (<sub ::history/changes pane-id)))]
+    [:div {:data-wc "time-machine-history-progress" :aria-busy loading?
+           :class (css :position :absolute :width "100%" :height "4px" :top "16px" :left 0 :padding-inline "8px"
+                       :border-radius "2px" :overflow :hidden)}
+     [:div {:class (css :height "4px" :background-color (v :bg-accent-gray) :position :relative :overflow :hidden
+                        :border-radius "2px")}
+      (when loading?
+        [:div {:class (cx (css :position :absolute :top 0 :height "4px" :width "15%"
+                               :background-image "linear-gradient(90deg, transparent, var(--gel-purple-strong), transparent)")
+                          (if reverse?
+                            (css :animation "3s ease-in-out infinite us-718cf626")
+                            (css :animation "3s ease-in-out infinite us-009117a0")))}])
+      [:div {:class (cx (css :position :absolute :top 0) (if reverse? (css :right 0) (css :left 0))
+                        (css :height "4px" :background-color (v :bg-theme-purple-subtle)))
+             :style {:width (if loading? "0%" "100%")}}]
+      ;; Original: JYi (as wide as what is loaded, from the newest end looking back).
+      (let [loaded (if loading? 0 100)]
+        [:svg {:class (css :position :absolute :height "100%")
+               :style (merge {:width (str loaded "%")} (if reverse? {:right 0} {:left 0}))}
+         (for [{:keys [ktags user-id]} segments
+               :let [start (/ (index (first ktags) 0) n)
+                     width (/ (count ktags) n)]]
+           ^{:key (first ktags)}
+           [:rect {:data-wc "history-segment" :x (str (* 100 start) "%") :width (str (* 100 width) "%") :y 0 :height "100%"
+                   :style {:fill (board.multiplayer.state/user-color user-id)}}])])]]))
+
+(defn- playhead
+  "Original: wYi."
+  [{:keys [x class speed]}]
+  [:div {:class (cx (css :position :absolute :width "16px" :height "16px" :border-radius "8px" :top "10px" :left 0
+                         :z-index 5 "us-51a8d203 us-c72b2fa2")
+                    ;; A larger target around it.
+                    [(css "&:before" {:content "\"\""}) (css "&:before" {:position :absolute})
+                     (css "&:before" {:top "-30px"}) (css "&:before" {:left "-16px"})
+                     (css "&:before" {:width "48px"}) (css "&:before" {:height "50px"})]
+                    class)
+         :style {:transform (str "translateX(" x "px)") :transition (transition speed)}}])
+
+(defn- change-card
+  "The hovered (or else the selected) change: when, by whom, and Restore and
+  Fork. Original: vYi with lYi."
+  [{:keys [pane-id el ktags reverse? restore-event fork-event noun]}]
+  (let [changes (<sub ::history/changes pane-id)
+        selected (<sub ::history/selected-change pane-id)
+        hover (let [k (<sub ::history/hover-ktag pane-id)] (some #(when (= k (:ktag %)) %) changes))
+        change (or hover selected)]
+    (when (and el change)
+      (let [other? (and hover (not= (:ktag hover) (:ktag selected)))
+            x (js/Math.round (- (x-of el (ktag-pos ktags (:ktag change) reverse?)) 127))
+            speed (when-not other? (when (<sub ::history/playing? pane-id) (* 1000 (/ 1 (<sub ::history/speed pane-id)))))
+            author (<sub :account.avatar.state/service-avatar (:user-id change))
+            restricted? (<sub ::history/restricted-change? pane-id)]
+        [board.contextbar.views.controls/popover
+         {:size :medium :arrow-pos :bottom
+          :class (css :position :absolute :bottom "44px" :left "-13px" :width "300px" :pointer-events :auto :display :flex
+                      :flex-direction :column :gap "10px" :padding-block "16px" :padding-inline "20px" :text-align :left)
+          :style {:transform (str "translateX(" (max x -10) "px)") :transition (transition speed)}}
+         [:div {:class (css :display :flex :align-items :center :color (v :fg-base-elevated) :height "24px"
+                            :white-space :nowrap :justify-content :space-between)}
+          [:div {:data-wc "time-machine-change-timestamp" :class (css :display :flex :flex-direction :column :text-align :left)}
+           [:div {:class (css :font-size "13px" :font-weight 700)} (<sub :app.views.snacks/humanize (:time change))]
+           [:div {:class (css :color (v :fg-subtle-elevated) :font-size "13px" :margin-top "-2px")}
+            (.toLocaleString (js/Date. (:time change)))]]
+          (when author
+            [:div {:class (css :display :flex :align-items :center)}
+             [common.avatar/avatar {:avatar (assoc author :user-id (:user-id change)) :size 24
+                                    :class (css :margin-right "4px" :margin-left "12px")}]
+             [:span {:class (css :font-size "13px" :font-weight 400 :overflow :hidden :text-overflow :ellipsis)}
+              (:name author)]])]
+         (when restricted?
+           [:div {:class (css :border-top-color (v :border-subtler-elevated) :border-top-width "1px" :border-top-style :solid
+                              :margin-top "6px" :padding-top "12px")}
+            (str "Beyond your plan's " (<sub ::history/history-limit-days pane-id) "-day history")])
+         (when-not (or restricted? other? (not (<sub :items.state.access/can-write-content?
+                                                     (<sub :items.state.select/item-id))))
+           ;; In the card's elevated colors (the original's $W.PP).
+           [common.elevated/elevated {}
+            [:div {:class (css :display :flex :gap "10px")}
+            [button/styled-button {:size :xxs :class (css :flex 1) :aria {:label (str "Restore this version of the " noun)}
+                                   :on-click #(flow/dispatch restore-event pane-id)}
+             [button/button-icon :restore-20] [button/centered "Restore"]]
+            [button/styled-button {:size :xxs :class (css :flex 1) :aria {:label (str "Make a new " noun " of this version")}
+                                   :on-click #(flow/dispatch fork-event pane-id)}
+             [button/button-icon :split-20] [button/centered "Fork"]]]])]))))
 
 (defn- timeline
-  "The changes as one bar per run by one person; the selected one is lit.
-  Original: BSh (the timeline) with its segments."
-  [{:keys [pane-id]}]
-  (let [segments (<sub ::history/timeline-segments pane-id)
-        selected (<sub ::history/selected-ktag pane-id)
-        hover (<sub ::history/hover-ktag pane-id)
-        unavailable? (<sub ::history/unavailable? pane-id)
-        loading? (<sub ::history/loading? pane-id)]
-    [group {:data-wc "history-timeline" :class (cx (css :position :relative))
-            :style {:align-items "center" :gap "3px" :padding "0 12px" :height "36px" :min-width "120px"
-                    :max-width "50vw" :overflow-x "auto" :pointer-events "auto" :font-size "13px"}}
-     (cond
-       (seq segments)
-       (for [{:keys [ktags start]} segments
-             :let [last-ktag (peek ktags)
-                   on? (contains? (set ktags) selected)]]
-         ^{:key last-ktag}
-         [:button {:type "button" :title (change-title {:time start})
-                   :aria-label (str "Changes at " (change-title {:time start}))
-                   :aria-pressed on?
-                   :on-click #(flow/dispatch ::history/select-change pane-id last-ktag)
-                   :on-mouse-enter #(flow/dispatch ::history/set-hover-ktag pane-id last-ktag)
-                   :on-mouse-leave #(flow/dispatch ::history/reset-hover pane-id)
-                   :style {:flex "none" :width "8px" :height "20px" :border-radius "2px" :border 0 :cursor "pointer"
-                           :padding 0
-                           :background-color (if (or on? (= hover last-ktag))
-                                               "var(--us-fg-accent-purple-4f1c4388)"
-                                               "var(--us-fg-subtler-5522f09d)")}}])
-       unavailable? "History is not available yet"
-       loading? "Loading history…"
-       :else "No changes yet")
-     (when (<sub ::history/restricted-change? pane-id)
-       [:span {:style {:white-space "nowrap" :margin-left "8px"}}
-        (str "Beyond your plan's " (<sub ::history/history-limit-days pane-id) "-day history")])
-     ;; The hovered change's time and author's name hover above the bar.
-     (when-let [change (some #(when (= hover (:ktag %)) %) (<sub ::history/changes pane-id))]
-       [:div {:data-wc "time-machine-change-timestamp"
-              :style {:position "absolute" :bottom "44px" :left "0" :white-space "nowrap" :padding "4px 8px"
-                      :border-radius "6px" :font-size "12px" :pointer-events "none"
-                      :background-color "var(--us-fg-subtler-5522f09d)" :color "#fff"}}
-        (change-title change)])]))
+  "The changes along a track: hover one to see it, press or drag to pick it.
+  Original: BSh ($Yi holding aZi with the track and the playheads, and vYi)."
+  [{:keys [pane-id] :as props}]
+  (r/with-let [el- (r/atom nil) listeners (atom nil)
+               stop! (fn [] (doseq [[t f] @listeners] (js/window.removeEventListener t f)) (reset! listeners nil))]
+    (let [_ (<sub :red.content-size/viewport-size)
+          ktags (sorted-ktags pane-id)
+          reverse? (<sub ::history/reverse-mode? pane-id)
+          el @el-
+          selected (<sub ::history/selected-ktag pane-id)
+          hover (<sub ::history/hover-ktag pane-id)
+          speed (when (<sub ::history/playing? pane-id) (* 1000 (/ 1 (<sub ::history/speed pane-id))))
+          select! (fn [^js e] (when-let [k (and @el- (pos-ktag ktags (frac @el- e)))]
+                                (flow/dispatch ::history/select-change pane-id k)))]
+      [:div {:data-wc "history-timeline" :class (css :height "36px" :flex-grow 1 :padding-inline "10px")}
+       [:div {:class (css :position :relative :height "36px")}
+        [:div {:ref #(reset! el- %)
+               :class (css :height "36px" :display :flex :cursor :pointer :pointer-events :auto)
+               :on-mouse-move (fn [e] (when-let [k (and @el- (pos-ktag ktags (frac @el- e)))]
+                                        (flow/dispatch ::history/set-hover-ktag pane-id k)))
+               :on-mouse-leave #(flow/dispatch ::history/reset-hover pane-id)
+               :on-mouse-down (fn [e]
+                                (stop!)
+                                (select! e)
+                                (reset! listeners {"mousemove" select! "mouseup" stop!})
+                                (doseq [[t f] @listeners] (js/window.addEventListener t f)))}
+         [progress-track pane-id ktags]
+         (when el
+           [:div {:class (css :position :relative)}
+            ^{:key "sel"} [playhead {:x (x-of el (if selected (ktag-pos ktags selected reverse?) (if reverse? 1 0)))
+                                     :speed speed
+                                     :class (if (<sub ::history/selected-snapshot pane-id)
+                                              (css :background-color (v :bg-accent-purple))
+                                              (css :background-color (v :bg-accent-gray-alt)))}]
+            (when hover
+              ^{:key "hov"} [playhead {:x (x-of el (ktag-pos ktags hover reverse?))
+                                       :class (css :background-color (v :bg-accent-purple) :opacity ".35")}])])]
+        [change-card (assoc props :el el :ktags ktags :reverse? reverse?)]]])
+    (finally (stop!))))
 
 (defn history-panel
-  "The bar of history mode: load older, the timeline, step and play, show the
-  current state, close. Original: PSh. The board's restore and copy events are
-  the default; a doc's time machine passes its own, and `noun` (\"doc\") for
-  the tooltips."
+  "The bar of history mode, one group: load older and newer (looking back),
+  the timeline, play, previous and next step, the current state, close.
+  Original: PSh. The board's restore and fork events are the default; a doc's
+  time machine passes its own, and `noun` (\"doc\") for the buttons' labels."
   [{:keys [pane-id restore-event fork-event noun hide-current-state?]
     :or {restore-event :board.history.state/restore-snapshot fork-event :board.history.state/fork-snapshot
          noun "board"}}]
-  (let [older? (<sub ::history/can-load-older-page? pane-id)
-        newer? (<sub ::history/can-load-newer-page? pane-id)
-        selected? (some? (<sub ::history/selected-ktag pane-id))
-        first? (<sub ::history/first-change-selected? pane-id)
-        last? (<sub ::history/last-change-selected? pane-id)
+  (let [reverse? (<sub ::history/reverse-mode? pane-id)
         playing? (<sub ::history/playing? pane-id)
         current? (<sub ::history/show-current-state? pane-id)
-        empty? (empty? (<sub ::history/changes pane-id))]
-    [:<>
-     [group [action-button {:tooltip "Load older history" :sprite-icon :actionbar-load-older-20 :left? true
-                            :disabled? (not older?)
-                            :on-click #(flow/dispatch ::history/load-older-page pane-id)}]
-            [action-button {:tooltip "Load newer history" :sprite-icon :actionbar-load-newer-20 :right? true
-                            :disabled? (not newer?)
-                            :on-click #(flow/dispatch ::history/load-newer-page pane-id)}]]
-     [timeline {:pane-id pane-id}]
-     [group
-      [action-button {:tooltip "Previous change" :sprite-icon :chevron-left-20 :left? true :disabled? (or empty? first?)
-                      :on-click #(flow/dispatch ::history/select-prev-change pane-id)}]
-      [action-button {:tooltip "Next change" :sprite-icon :chevron-right-20 :right? true :disabled? (or empty? last?)
-                      :on-click #(flow/dispatch ::history/select-next-change pane-id)}]]
-     [group
-      [action-button {:tooltip (if playing? "Pause" "Play") :left? true :right? true :disabled? (or empty? last?)
+        divider (css :border-right-color (v :bg-canvas) :border-right-width "1px" :border-right-style :solid)]
+    [:div {:class (css :display :flex :flex-grow 1)}
+     [group {:class (css :margin-right 0 :flex-grow 1)}
+      (when reverse?
+        [action-button {:tooltip "Load older history" :sprite-icon :actionbar-load-older-20 :tracking-name :history-load-older
+                        :left? true :class divider :disabled? (not (<sub ::history/can-load-older-page? pane-id))
+                        :on-click #(flow/dispatch ::history/load-older-page pane-id)}])
+      (when reverse?
+        [action-button {:tooltip "Load newer history" :sprite-icon :actionbar-load-newer-20 :tracking-name :history-load-newer
+                        :left? true :class divider :disabled? (not (<sub ::history/can-load-newer-page? pane-id))
+                        :on-click #(flow/dispatch ::history/load-newer-page pane-id)}])
+      [timeline {:pane-id pane-id :restore-event restore-event :fork-event fork-event :noun noun}]
+      [action-button {:tooltip (if playing? "Pause" "Play") :tracking-name (if playing? :history-pause :history-play)
                       :sprite-icon (if playing? :actionbar-pause-20 :actionbar-play-20)
-                      :on-click #(flow/dispatch ::history/set-playing pane-id (not playing?))}]]
-     (when-not hide-current-state?
-       [group
+                      :on-click #(flow/dispatch ::history/set-playing pane-id (not playing?))}]
+      [action-button {:tooltip "Previous step" :shortcut ["<"] :keybind ["," "shift-,"] :sprite-icon :chevron-left-16
+                      :tracking-name :history-prev
+                      :disabled? (or (empty? (<sub ::history/changes pane-id)) (<sub ::history/first-change-selected? pane-id))
+                      :on-click (fn [^js e] (flow/dispatch (if (.-shiftKey e) ::history/select-first-change ::history/select-prev-change)
+                                                           pane-id))}]
+      [action-button {:tooltip "Next step" :shortcut [">"] :keybind ["." "shift-."] :sprite-icon :chevron-right-16
+                      :tracking-name :history-next
+                      :disabled? (or (empty? (<sub ::history/changes pane-id)) (<sub ::history/last-change-selected? pane-id))
+                      :on-click (fn [^js e] (flow/dispatch (if (.-shiftKey e) ::history/select-last-change ::history/select-next-change)
+                                                           pane-id))}]
+      (when-not hide-current-state?
         [action-button {:tooltip (if current? "Hide current state" "Show current state")
-                        :sprite-icon :actionbar-current-state-20 :left? true :right? true :active? current?
-                        :on-click #(flow/dispatch ::history/set-show-current-state pane-id (not current?))}]])
-     [group
-      [action-button {:tooltip (str "Restore this version of the " noun) :left? true :disabled? (not selected?)
-                      :class (cx label-font (css :width :fit-content))
-                      :on-click #(flow/dispatch restore-event pane-id)}
-       "Restore"]
-      [action-button {:tooltip (str "Make a new " noun " of this version") :right? true :disabled? (not selected?)
-                      :class (cx label-font (css :width :fit-content))
-                      :on-click #(flow/dispatch fork-event pane-id)}
-       "Copy"]]
-     [group
-      [action-button {:tooltip "Close" :left? true :right? true :class (cx label-font (css :width :fit-content))
-                      :on-click #(flow/dispatch ::history/exit-history-mode pane-id)}
-       "Close"]]]))
+                        :sprite-icon :actionbar-current-state-20 :tracking-name :history-current-state :active? current?
+                        :on-click #(flow/dispatch ::history/set-show-current-state pane-id (not current?))}])
+      [action-button {:tooltip "Close" :shortcut ["Esc"] :keybind "esc" :sprite-icon :close-16 :tracking-name :history-close
+                      :right? true :on-click #(flow/dispatch ::history/exit-history-mode pane-id)}]]]))
 
 (defn menu-switch
   "A green switch drawn in an elevated menu item (the item toggles it).
@@ -333,16 +455,23 @@
      (level "150%" 0.66 nil)
      (level "200%" 0.5 nil)]))
 
+(defn- zoom-percent
+  "The zoom as a percentage: a component of its own, so that zooming renders
+  the label, not the button around it with its tooltip."
+  [vk]
+  (str (js/Math.round (/ 100 (<sub ::viewport/zoom vk))) "%"))
+
 (defn- zoom-level
   "The zoom percentage; opens the zoom menu. Original: YSh."
   [vk]
-  (r/with-let [open? (r/atom false)]
+  (r/with-let [open? (r/atom false)
+               toggle! #(board.contextbar.views.controls/toggle-on-click % open?)]
     [:div {:class (css :position :relative)}
      [action-button {:class (cx (cx label-font (css :padding-block "9px")) (css :width "56px"))
                      :tooltip (when-not @open? "Zoom")
                      :shortcut (when-not @open? "defmod-scroll")
-                     :on-click #(board.contextbar.views.controls/toggle-on-click % open?)}
-      (str (js/Math.round (/ 100 (<sub ::viewport/zoom vk))) "%")]
+                     :on-click toggle!}
+      [zoom-percent vk]]
      (when @open? [zoom-menu vk])]))
 
 (defn- zoom

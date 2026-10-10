@@ -225,7 +225,7 @@ await run('account settings', async browser => {
 
   await step('delete the account: type its email, confirm the password', async () => {
     await me.waitForTimeout((FRESH + 1) * 1000);
-    await me.getByRole('tab', {name: 'Account settings'}).click();
+    await me.getByRole('tab', {name: 'Account'}).click();
     await me.getByRole('button', {name: 'Delete account'}).click();
     const dialog = me.locator('[data-wc=delete-account-dialog]');
     await dialog.getByLabel('Account email').fill('someone@else.com');

@@ -58,6 +58,17 @@
 
 (flow/reg-event ::open-slash open-slash)
 
+(defn open-insert
+  "Opens the menu of the empty paragraph `block-id` of doc `editor-id` from its Add
+  block button: what is chosen is made of the paragraph itself, as from a slash.
+  Original: the Add block button (fWf), which opens the insert-block menu."
+  [db editor-id block-id]
+  (-> db
+      (assoc ::open {:editor-id editor-id :block-id block-id :insert? true})
+      (assoc ::input/caret [block-id 0])))
+
+(flow/reg-event ::open-insert open-insert)
+
 (defn cancel
   "Closes the menu (Escape). One opened by a slash leaves the slash typed in its
   block, the caret after it; otherwise the caret goes back where it was."
@@ -83,11 +94,11 @@
   "Applies the kind `kind` of the menu to its block, and closes the menu. A
   menu opened by a slash makes its (empty) block the kind chosen, whatever it is."
   [db vk kind]
-  (if-let [{:keys [editor-id block-id slash?]} (::open db)]
+  (if-let [{:keys [editor-id block-id slash? insert?]} (::open db)]
     (let [db (close db)]
       (cond
         (nil? kind) db
-        slash? (slash/apply-kind db vk editor-id block-id kind false)
+        (or slash? insert?) (slash/apply-kind db vk editor-id block-id kind false)
         (text-kinds kind) (slash/apply-kind db vk editor-id block-id kind true)
         :else (let [[db new-id] (paragraph-after db vk editor-id block-id)]
                 (slash/apply-kind db vk editor-id new-id kind false))))

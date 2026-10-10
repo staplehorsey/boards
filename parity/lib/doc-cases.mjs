@@ -304,4 +304,15 @@ export const CASES = [
     {"type": "abc /tog", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "abc /tog"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 8], "focus": [1, 8]}},
     {"press": "Enter", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": "abc /tog"}, {"tag": "p", "text": ""}, {"tag": "p", "text": ""}], "selection": {"anchor": [2, 0], "focus": [2, 0]}},
   ]},
+  {name: "add-block-divider", steps: [
+    {"click": "[aria-label=\"Add block\"]", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": ""}, {"tag": "p", "text": ""}], "selection": {"anchor": null, "focus": null}},
+    {"type": "line div", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": ""}, {"tag": "p", "text": ""}], "selection": {"anchor": null, "focus": null}},
+    {"press": "Enter", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "div", "text": ""}, {"tag": "p", "text": ""}, {"tag": "p", "text": ""}], "selection": {"anchor": [2, 0], "focus": [2, 0]}},
+  ]},
+  {name: "add-block-heading", steps: [
+    {"click": "[aria-label=\"Add block\"]", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": ""}, {"tag": "p", "text": ""}], "selection": {"anchor": null, "focus": null}},
+    {"type": "Heading 2", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "p", "text": ""}, {"tag": "p", "text": ""}], "selection": {"anchor": null, "focus": null}},
+    {"press": "Enter", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "h3", "text": ""}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 0], "focus": [1, 0]}},
+    {"type": "x", "blocks": [{"tag": "h1", "text": "T"}, {"tag": "h3", "text": "x"}, {"tag": "p", "text": ""}], "selection": {"anchor": [1, 1], "focus": [1, 1]}},
+  ]},
 ];

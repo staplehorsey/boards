@@ -6,7 +6,7 @@
 //
 //   AI_STUB_PORT=8698 BOARDS_URL=http://localhost:8697 node tests/server/ai-chat-extras-ui.mjs
 import http from 'node:http';
-import {assert, login, run, step, waitFor} from './lib.mjs';
+import {assert, login, run, step, waitFor, choose, chosen, optionLabels} from './lib.mjs';
 
 const stubPort = Number(process.env.AI_STUB_PORT || 0);
 if (!stubPort) { console.log('skipped: set AI_STUB_PORT (and run the server against the stub)'); process.exit(0); }
@@ -82,9 +82,9 @@ await run('AI chat extras UI', async browser => {
 
   await step('the model picker sets the model, and this browser keeps it', async () => {
     const picker = page.locator('[data-wc="ai-model"]');
-    assert.deepEqual(await picker.locator('option').allInnerTexts(), ['Sonnet 5.5', 'Opus 5.5', 'Haiku 4.5']);
+    assert.deepEqual(await optionLabels(picker), ['Sonnet 5.5', 'Opus 5.5', 'Haiku 4.5']);
     assert.equal(calls.at(-1).model, 'claude-sonnet-5-5');
-    await picker.selectOption('claude-haiku-4-5');
+    await choose(picker, 'claude-haiku-4-5');
     script = [text('Fast answer.')];
     await ask('Quick one');
     await page.getByText('Fast answer.').waitFor();
@@ -148,7 +148,7 @@ await run('AI chat extras UI', async browser => {
     await page.waitForFunction(() => window.__boards?.connected());
     await page.keyboard.press('Control+.');
     await page.getByText('Removed.').waitFor();
-    assert.equal(await page.locator('[data-wc="ai-model"]').inputValue(), 'claude-haiku-4-5');
+    assert.equal(await chosen(page.locator('[data-wc="ai-model"]')), 'claude-haiku-4-5');
     await other.ctx.close();
   });
 });

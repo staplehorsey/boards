@@ -10,7 +10,8 @@
   server lets people in without an account when the board's public access
   is on (server/src/visitors.rs). \"Enable public access\" sets it to view
   without a password (nij); turning it off turns it off."
-  (:require [board.viewport.main.state]
+  (:require [common.select :as select]
+            [board.viewport.main.state]
             [board.viewport.state]
             [board.present.state]
             [common.button :as button]
@@ -63,9 +64,8 @@
       [:div {:style {:display :flex :flex-direction :column :gap "12px"} :data-wc :embed-tab}
        [:label {:id "embed-color-mode-select" :style {:display :flex :align-items :center :gap "8px"}}
         [:span {:style {:flex 1}} "Theme"]
-        [:select {:value @theme :aria-label "Theme" :style {:font "inherit" :padding "4px"}
-                  :on-change #(reset! theme (.. % -target -value))}
-         (for [[v label] themes] ^{:key v} [:option {:value v} label])]]
+        [select/select {:value @theme :aria {:aria-label "Theme"} :on-change #(reset! theme %)
+                        :options (for [[v label] themes] {:value v :label label})}]]
        [option-row {:label "Crop to current viewport" :on? @crop? :disabled? (nil? vk)
                     :on-change #(reset! crop? %)}]
        (when can-present?

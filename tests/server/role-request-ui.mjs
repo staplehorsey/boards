@@ -34,7 +34,7 @@ await run('role request UI', async browser => {
   await step('the admin sees the request in the Members tab, live, and approves it', async () => {
     await alice.page.getByRole('button', {name: 'Workspace menu'}).click();
     await alice.page.getByRole('menuitem', {name: 'Settings'}).click();
-    await dialog(alice.page).getByRole('tab', {name: 'Members'}).click();
+    await dialog(alice.page).getByRole('tab', {name: 'People'}).click();
     const requests = dialog(alice.page).locator('[data-wc="role-requests"]');
     await requests.waitFor();
     assert.match(await requests.innerText(), new RegExp(email('RoleBob')));

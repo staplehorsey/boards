@@ -179,7 +179,7 @@
                      "item-type" (name (:item-type item))
                      "data" (transit/write (:data item {}))}
               (:created item) (assoc "created" (transit/format-date-time (:created item)))
-              (#{:file :folder} (:item-type item)) (assoc "title" (model/item-label item))))))
+              (#{:file :folder :multipage} (:item-type item)) (assoc "title" (model/item-label item))))))
 
 (defn line->item
   "The item of an items.ndjson line."

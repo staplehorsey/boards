@@ -6,6 +6,7 @@
   (:require [app.api :as api]
             [clojure.string :as str]
             [common.loader :as loader]
+            [common.select :as select]
             [page.switch :as switch]
             [reagent.core :as r]
             [settings.layout :as l]
@@ -88,13 +89,11 @@
          [divider {}]
          [:div {:class (css :align-items :center :display :flex :justify-content :space-between :padding "16px" :gap "16px")}
           [:span {:class title-class} "Offboarding folder"]
-          [:select {:aria-label "Offboarding folder" :disabled (not admin?) :value (str parent-id)
-                    :style {:max-width "300px" :font "inherit" :padding "4px"}
-                    :on-change #(let [v (.. % -target -value)]
-                                  (when (seq v) (flow/dispatch :workspace.state.update/set-offboarding {:enabled? true :parent-id v})))}
-           [:option {:value ""} "Choose a folder…"]
-           (for [{:keys [item-id label]} folders]
-             ^{:key (str item-id)} [:option {:value (str item-id)} label])]]])]]))
+          [select/select {:aria {:aria-label "Offboarding folder"} :disabled? (not admin?) :value (str parent-id)
+                          :style {:max-width "300px"}
+                          :options (into [{:value "" :label "Choose a folder…"}]
+                                         (for [{:keys [item-id label]} folders] {:value (str item-id) :label label}))
+                          :on-change #(when (seq %) (flow/dispatch :workspace.state.update/set-offboarding {:enabled? true :parent-id %}))}]]])]]))
 
 (defn security-page
   "Original: B$i (only admins invite) with x$i's public link access."
@@ -221,9 +220,9 @@
        (when invited? [:div {:class (cx body-class (css :color (v :fg-subtle)))} "Hasn't signed up yet"])]
       (when-not invited?
         [:<>
-         [:select {:value @role :aria-label (str "Promote " email " as") :on-change #(reset! role (.. % -target -value))}
-          (for [[v label] [["member" "Editor"] ["commenter" "Commenter"] ["viewer" "Viewer"] ["admin" "Admin"]]]
-            ^{:key v} [:option {:value v} label])]
+         [select/select {:value @role :aria {:aria-label (str "Promote " email " as")} :on-change #(reset! role %)
+                         :options (for [[v label] [["member" "Editor"] ["commenter" "Commenter"] ["viewer" "Viewer"] ["admin" "Admin"]]]
+                                    {:value v :label label})}]
          [l/action-button {:on-click #(flow/dispatch :workspace.state.guests/promote-guest {:user-id user-id :role @role})}
           "Promote to workspace member"]])
       [l/action-button {:tint :red :on-click #(when (js/confirm (str "Stop sharing with " email "?"))

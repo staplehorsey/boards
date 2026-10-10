@@ -13,6 +13,7 @@
    :items.routes/->recent "/recent"
    :notifications.routes/->inbox "/inbox"
    :notifications.routes/->notification "/inbox/:notification-id"
+   :settings.routes/->settings "/settings/:tab"
    :items.routes/->item "/:item-slug"
    :items.routes/->item-with-workspace-key "/:workspace-key/:item-slug"
    :items.routes/->workspace-home "/:workspace-key"})
@@ -46,8 +47,9 @@
           "recent" (route :items.routes/->recent {})
           "inbox" (route :notifications.routes/->inbox {})
           (route :items.routes/->item {:item-slug (decode (first segments))}))
-      2 (if (= "inbox" (first segments))
-          (route :notifications.routes/->notification {:notification-id (decode (second segments))})
+      2 (case (first segments)
+          "inbox" (route :notifications.routes/->notification {:notification-id (decode (second segments))})
+          "settings" (route :settings.routes/->settings {:tab (decode (second segments))})
           (route :items.routes/->item-with-workspace-key
                  {:workspace-key (decode (first segments)) :item-slug (decode (second segments))}))
       nil)))

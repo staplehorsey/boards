@@ -106,5 +106,7 @@
           (flow/dispatch :editor.core.state.focus/set-dom-focus editor-id false)
           (flow/dispatch :editor.selection.dom/sync-selection! editor-id)
           (flow/dispatch :editor.core.state.focus/set-focus-dom-input-on-update editor-id false))
-      (flow/dispatch :editor.core.state.focus/clear-focus)))
+      ;; At once, as the original's Wr (dispatch, then flush): a second Esc right after it
+      ;; reaches the board with nothing in input, and unselects (two quick Escs leave no selection).
+      (flow/dispatch-sync :editor.core.state.focus/clear-focus)))
   nil)
