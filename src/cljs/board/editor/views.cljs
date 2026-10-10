@@ -1804,6 +1804,16 @@
   after the dictionary loads)."}
   opened? (atom false))
 
+(defn- drop-outside-anchor!
+  "A shift-press extends the page's selection from its anchor: when that anchor is outside the
+  editor (in a search field, say), the selection would start out there, with the editor focused
+  and no caret in it. The press then places the caret, as a plain press does."
+  [^js e]
+  (when (.-shiftKey e)
+    (let [sel (js/getSelection)]
+      (when (and sel (pos? (.-rangeCount sel)) (not (.contains (.-currentTarget e) (.-anchorNode sel))))
+        (.removeAllRanges sel)))))
+
 (defn- editor*
   "Original: VQg. A doc's editor holds `extra` (hiccup) after its text: the
   discussion."
@@ -2136,10 +2146,13 @@
            (.addEventListener el "beforeinput" h)
            ;; The editor has the keyboard (its mount took it) and takes input now: what was
            ;; typed while it mounted goes in first.
+           ;; (Not in this effect: the insert renders at once, which React refuses inside a
+           ;; render or commit (a flushSync elsewhere mounts this editor); a microtask is still
+           ;; before the next key.)
            (let [type! (fn [] (type-early-keys! (:item-id object)
                                                 (fn [text] (h #js {:inputType "insertText" :data text :preventDefault (fn [])}))))]
              (if (= el js/document.activeElement)
-               (type!)
+               (js/queueMicrotask #(when (= el js/document.activeElement) (type!)))
                ;; (The mount puts the keyboard and the caret there in its own effect.)
                (js/requestAnimationFrame #(when (= el js/document.activeElement) (type!)))))
            (doseq [e user-input-events] (.addEventListener el e unplace true))
@@ -2208,7 +2221,7 @@
                               [])))]
         [:div {:data-wc (if comment? "editor-comment" "editor-page")
                :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
-               :on-mouse-down #(do (reset! goal-x nil) (reset! (.-current pending-caret) nil))
+               :on-mouse-down #(do (drop-outside-anchor! %) (reset! goal-x nil) (reset! (.-current pending-caret) nil))
                :id (str "editor-" eid)
                :class (str theme-cls " contextbar-theme-pages " drop-zone-class " " (when link-box unfocused-class) " us-44a0e978")
                :style (merge editor-board-style (if (and comment? (not (:page? vk)) (not= :pages (:theme vk))) comments-theme-vars pages-theme-vars)
@@ -2332,7 +2345,7 @@
        [display-as-views/menu]
        [:div {:data-wc "fresh-editor"
               :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
-              :on-mouse-down #(do (reset! goal-x nil) (reset! (.-current pending-caret) nil))
+              :on-mouse-down #(do (drop-outside-anchor! %) (reset! goal-x nil) (reset! (.-current pending-caret) nil))
               :class (css :position :absolute :top 0 :left 0 :cursor :text :transform-origin "0 0" :backface-visibility :hidden)
               :style {:transform (str "matrix3d(" scale ", 0, 0, 0, 0, " scale ", 0, 0, 0, 0, 1, 0, " x ", " y ", 0, 1)")}}
         [:div {:class (str theme-cls " contextbar-theme-dark " drop-zone-class " " (when link-box unfocused-class) "  us-44a0e978")

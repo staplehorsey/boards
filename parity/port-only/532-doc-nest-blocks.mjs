@@ -68,7 +68,8 @@ export default {
       await settle();
       assert.equal(await button.getAttribute('aria-expanded'), String(mode !== 'embed'), 'the button toggles it');
       assert.equal(await frame.locator('[data-wc=board-embed-content]').count(), 0);
-      // The frame's link opens the item.
+      // The frame's link opens the item. (The export tour's first card can lie over it: skipped.)
+      await page.getByText('Skip tour', {exact: true}).click({timeout: 1000}).catch(() => {});
       await frame.locator('[data-wc=nest-open-item]').click();
       await settle();
       assert.equal(await page.locator('[data-wc=nest-frame]').count(), 0, 'the item is open instead of the doc');

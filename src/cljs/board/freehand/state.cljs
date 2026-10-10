@@ -151,21 +151,23 @@
   (case sec-type :freehand/marker :marker :freehand/lasso :lasso :pen))
 
 (defn- show-stroke
-  "Shows the stroke being drawn as the placeholder object. Original: OPg
-  (sN with the :freehand renderer)."
-  [db file-id {:keys [id path kind]}]
-  (let [sec-type (flow/sub db :board.tool.state/active-sec-tool-type)
-        data (model/preview-object-data path kind (flow/sub db ::active-color sec-type)
-                                        (when (= :freehand/pen sec-type) (flow/sub db ::active-deco sec-type))
-                                        (flow/sub db :theme.state/theme file-id))]
+  "Shows the stroke being drawn as the placeholder object, in the colour and
+  deco it started with. Original: OPg (sN with the :freehand renderer)."
+  [db file-id {:keys [id path kind color deco]}]
+  (let [data (model/preview-object-data path kind color deco (flow/sub db :theme.state/theme file-id))]
     (placeholder/update-placeholder-object db {:item-id id :parent-id file-id :item-type :object :data data}
                                            :visible? true)))
 
 (defn draw-start
   "Starts a stroke at board point `pos`. Original: draw-start (RPg)."
   [db {:keys [file-id]} pos]
-  (let [drawing {:id (random-uuid)
-                 :kind (stroke-kind (flow/sub db :board.tool.state/active-sec-tool-type))
+  ;; The stroke's style is the tool's as it starts: a move or the release after the tool
+  ;; changed (Escape, another tool) draws on in it, as the original's placeholder does.
+  (let [sec-type (flow/sub db :board.tool.state/active-sec-tool-type)
+        drawing {:id (random-uuid)
+                 :kind (stroke-kind sec-type)
+                 :color (flow/sub db ::active-color sec-type)
+                 :deco (when (= :freehand/pen sec-type) (flow/sub db ::active-deco sec-type))
                  :points [pos]
                  :path (unipath/Unipath.fromPoints (clj->js [pos]))}]
     (-> (assoc db ::drawing drawing)
@@ -192,7 +194,7 @@
   "Adds the stroke, or selects the strokes the closed lasso encloses.
   Original: draw-finish (YPg)."
   [db {:keys [file-id] :as vk}]
-  (if-let [{:keys [points kind id path]} (::drawing db)]
+  (if-let [{:keys [points kind id path color deco]} (::drawing db)]
     (let [db (-> (dissoc db ::drawing) (placeholder/update-placeholder-object nil))]
       (cond
         (= :lasso kind)
@@ -201,11 +203,8 @@
         (< (count points) 2) db
 
         :else
-        (let [sec-type (flow/sub db :board.tool.state/active-sec-tool-type)
-              index (get-in db [:items file-id :woc :object-index])
-              color (flow/sub db ::active-color sec-type)
+        (let [index (get-in db [:items file-id :woc :object-index])
               theme (flow/sub db :theme.state/theme file-id)
-              deco (when (= :freehand/pen sec-type) (flow/sub db ::active-deco sec-type))
               shape (when (flow/sub db ::detect-shapes?) (model/detect-shape path))
               data (assoc (if shape
                             (model/shape-object-data shape kind color theme deco)

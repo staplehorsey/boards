@@ -340,13 +340,18 @@
     (doseq [t ["wheel" "touchmove" "touchstart"]]
       (.addEventListener el t stop #js {:passive true}))))
 
+(defonce ^{:private true :doc "The search fields of the pickers open, the last opened last."}
+  open-pickers (atom []))
+
 (defn picker
   "{:instance-id :appearance :on-cancel :on-select :footer}. `on-select` is called with the
   icon's name and :touch? and :color. Original: gXd (in the focus container bXd, which returns
-  the focus where it was when closing)."
+  the focus where it was when closing, then into the focus container still open under it: the
+  board toolbar's picker under the titlebar's has the keys again, and Escape closes it)."
   [{:keys [on-cancel appearance footer instance-id] :as props}]
   (r/with-let [scroll-top (r/atom 0)
                search-input-ref- (atom nil)
+               _ (swap! open-pickers conj search-input-ref-)
                restore-focus-to (.-activeElement js/document)]
     (let [props (assoc props :search-input-ref- search-input-ref- :scroll-top- scroll-top)]
       [:div {:ref stop-scroll-events
@@ -379,7 +384,10 @@
          (when-not (<sub ::state/sets-first? instance-id) [sets (assoc props :top? false)])]]
        footer])
     (finally
-      (when (and restore-focus-to (.-isConnected restore-focus-to)) (.focus restore-focus-to)))))
+      (swap! open-pickers (fn [v] (filterv #(not (identical? % search-input-ref-)) v)))
+      (when (and restore-focus-to (.-isConnected restore-focus-to)) (.focus restore-focus-to))
+      (when-let [^js under (some-> (peek @open-pickers) deref)]
+        (when (.-isConnected under) (.focus under))))))
 
 ;; ---------------------------------------------------------------------------
 ;; The glyph of a picked icon

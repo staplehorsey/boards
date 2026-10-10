@@ -76,15 +76,21 @@
 
 (flow/reg-event ::set-input-object-id set-input-object-id)
 
-;; Opening another item ends the editing of an object on the board left behind: its
-;; editor went with the board, and an edit left marked would swallow the next press on
-;; that object when the board is back (and tell collaborators it is still being edited).
+(defn- end-editing-elsewhere
+  "`db` with the edit ended unless its object is on item `item-id` (nil: none open)."
+  [db item-id]
+  (let [{:keys [input-object-id viewport-key]} (::root db)]
+    (if (and input-object-id (not= (:file-id viewport-key) item-id))
+      (unset-input-object-id db)
+      db)))
+
+;; Opening another item, or none (the inbox), ends the editing of an object on the board left
+;; behind: its editor went with the board, and an edit left marked would swallow the next press
+;; on that object when the board is back (and tell collaborators it is still being edited).
 (hooks/add-hook :items.state.select/did-select-item-hook ::end-editing-elsewhere
-                (fn [db _previous item & _]
-                  (let [{:keys [input-object-id viewport-key]} (::root db)]
-                    (if (and input-object-id (not= (:file-id viewport-key) (:item-id item)))
-                      (unset-input-object-id db)
-                      db))))
+                (fn [db _previous item & _] (end-editing-elsewhere db (:item-id item))))
+(hooks/add-hook :items.state.select/did-clear-selection-hook ::end-editing-elsewhere
+                (fn [db & _] (end-editing-elsewhere db nil)))
 
 ;; Original: kXc.
 (flow/reg-sub ::focus (fn [root _] (:focus root)) [::root])

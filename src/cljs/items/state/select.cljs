@@ -53,4 +53,5 @@
   (let [previous (flow/sub db ::item)]
     (-> (will-unselect-item db previous nil)
         (dissoc ::selected-item-id ::selected-item-time)
-        (assoc ::no-item-selected? true))))
+        (assoc ::no-item-selected? true)
+        (hooks/apply-hooks ::did-clear-selection-hook previous))))

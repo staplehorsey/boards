@@ -607,8 +607,20 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
             msg = rx.next() => {
                 let Some(Ok(msg)) = msg else { break };
                 let Message::Text(text) = msg else { continue };
-                let reply = match serde_json::from_str::<ClientMsg>(&text) {
-                    Ok(ClientMsg::Write { items: writes }) => {
+                // Half of a character (a lone UTF-16 surrogate escape, which no Rust string can
+                // hold) would make the whole message unreadable and the client's write lost: it
+                // is read as U+FFFD, and the writer is given back what was stored (`repaired`).
+                let (parsed, repaired) = match serde_json::from_str::<ClientMsg>(&text) {
+                    Err(e) => match crate::transit::repair_lone_surrogates(&text) {
+                        Some(fixed) => (serde_json::from_str::<ClientMsg>(&fixed), true),
+                        None => (Err(e), false),
+                    },
+                    ok => (ok, false),
+                };
+                let reply = match parsed {
+                    Ok(ClientMsg::Write { items: mut writes }) => {
+                        // (And in the transit text of an item's data or diff.)
+                        let repaired = items::repair_writes(&mut writes) || repaired;
                         let role = c.role;
                         // What it writes as not deleted: if one stays deleted (someone deleted
                         // it meanwhile, and a write doesn't undelete: items.rs), the client is told.
@@ -645,6 +657,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
                                     .iter()
                                     .filter(|i| {
                                         i.merged
+                                            || (repaired && i.deleted.is_none())
                                             || (i.deleted.is_none() && i.item_type == "comment" && sent.get(&i.item_id).is_some_and(|d| !d.starts_with('\u{1}') && *d != i.data))
                                     })
                                     .collect();
@@ -735,3 +748,4 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
     }
     st.hub.publish(workspace, Event::Left { connection });
 }
+

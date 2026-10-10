@@ -20,6 +20,8 @@
      [:button {:type "button" :aria-description "Exit focus mode"
                :class "us-af9ddb49 us-7578df0f us-d4f9a0f0 us-3303311b us-549127c8 us-089367ae us-2f55575a us-0874e10e us-75801d75 us-978cff86"
                :style {:top (str top "px")}
+               ;; A press doesn't take the focus: the doc's editor keeps it, as in the original.
+               :on-mouse-down #(.preventDefault %)
                :on-click #(flow/dispatch ::state/set-zen-mode item-id false)}
       [icon {:icon :close-40}]]]))
 
