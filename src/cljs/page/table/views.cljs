@@ -248,15 +248,17 @@
                    handled! (fn [f] (.preventDefault e) (.stopPropagation e) (f))]
                (when (and (= id (state/active db))
                           ;; (Typing into a cell just started: until its editor has the keyboard, the
-                          ;; keys typed are still its text.)
+                          ;; keys are still the table's: what is typed is the cell's text, Tab moves on.)
                           (or (not (flow/sub db ::state/input? id))
-                              (and (= 1 (count k)) (not mod?)
-                                   (not (some-> js/document.activeElement (.closest "[data-wc=table-cell-editor]")))))
+                              (not (some-> js/document.activeElement (.closest "[data-wc=table-cell-editor]"))))
                           ;; (A box that has the keyboard, a comment's, keeps it.)
                           (not (some-> ^js (.-target e) (.closest "input,textarea,select,[data-wc=comment-editor]"))))
                  (cond
                    (= "Escape" k)
-                   (handled! #(flow/dispatch-sync (if (flow/sub db ::state/selection id) ::state/select-table ::state/deactivate) id))
+                   (handled! #(flow/dispatch-sync (cond (flow/sub db ::state/input? id) ::state/leave-input
+                                                        (flow/sub db ::state/selection id) ::state/select-table
+                                                        :else ::state/deactivate)
+                                                  id))
                    ;; The page's undo and redo, which the editor would take if it had the keyboard.
                    (and (or (.-metaKey e) (.-ctrlKey e)) (not (.-altKey e)) (= "z" (.toLowerCase k)))
                    (handled! #(flow/dispatch-sync (if (.-shiftKey e) :editor.core.state.undo/redo :editor.core.state.undo/undo)
