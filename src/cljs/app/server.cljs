@@ -42,9 +42,7 @@
          :admin (contains? #{"admin" "owner"} role)
          :guest false
          :added (js/Date. index)
-         ;; With a server, the original's development feature :multipage is on too: a board's Add
-         ;; page makes it a tabbed folder (multipage.state). The reference build has it off.
-         :plan-features (merge library/plan-features {:multipage true} (:plan-features ws))
+         :plan-features (merge library/plan-features (:plan-features ws))
          ;; The workspace's policy switches (workspace.update's data).
          :data (or (:data ws) {})))
 

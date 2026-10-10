@@ -163,6 +163,41 @@ try {
       {message: 'the file in the library'});
   });
 
+  await step('a tabbed folder syncs with its pages, both ways', async () => {
+    // A new local board, wrapped in a tabbed folder by its Add page.
+    await page.evaluate(() => document.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape'})));
+    await page.locator('[data-wc=create-new]').first().click();
+    await page.getByText('Hit enter to create Board').waitFor();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(old => window.__boardsLocalSync.selectedId() !== old, boardId);
+    await page.keyboard.press('Escape');
+    const board = await page.evaluate(() => window.__boardsLocalSync.selectedId());
+    await page.locator('[data-wc=titlebar-overflow]').first().click();
+    await page.locator('[data-wc=add-page-submenu]').click();
+    await page.locator('[data-wc=add-board-page]').click();
+    await page.waitForFunction(() => document.querySelectorAll('[data-wc=multipage-tab]').length === 2);
+    await page.keyboard.press('Escape');
+    const multipage = await page.evaluate(id => window.__boardsLocalSync.parentId(id), board);
+    await page.locator('[id^=navbar] a', {hasText: 'My boards'}).first().click({button: 'right'});
+    await page.locator('[data-wc="sync-server-menu-item"]').click();
+    await page.locator(`[data-wc="sync-board-toggle"][data-item-id="${multipage}"]`).click();
+    await page.waitForFunction(id => window.__boardsLocalSync.links().includes(id), multipage);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => window.__boardsLocalSync.syncNow());
+    const pages = async () => (await serverCall('items.list', {'parent-id': multipage})).filter(i => !i.deleted && i['item-type'] === 'file');
+    await waitFor(async () => (await serverCall('items.get', {'item-id': multipage}).catch(() => null))?.['item-type'] === 'multipage',
+      {message: 'the tabbed folder on the server'});
+    await waitFor(async () => (await pages()).length === 2, {message: 'its two pages on the server'});
+    // A page renamed on the server comes down.
+    const first = (await pages()).find(i => i['item-id'] === board);
+    await serverCall('items.sync', {'workspace-id': workspaceId, since: 0, items: [{
+      'item-id': board, 'parent-id': multipage, 'item-type': 'file',
+      data: first.data.replace(/"~:title","[^"]*"/, '"~:title","From the server"'), title: 'From the server', deleted: false
+    }]});
+    await page.evaluate(() => window.__boardsLocalSync.syncNow());
+    await page.locator('[data-wc=multipage-tab]', {hasText: 'From the server'}).waitFor({timeout: 15000});
+  });
+
   await step('changes in both places keep both', async () => {
     await page.evaluate(id => window.__boardsLocalSync.rename(id, 'Mine'), boardId);
     const board = await serverCall('items.get', {'item-id': boardId});
@@ -179,7 +214,9 @@ try {
     await page.waitForTimeout(800); // the sync state is saved after 300 ms
     await page.reload();
     await page.waitForFunction(() => window.__boardsLocalSync?.connected(), null, {timeout: 30000});
-    assert.deepEqual(await page.evaluate(() => window.__boardsLocalSync.links()), [boardId]);
+    const links = await page.evaluate(() => window.__boardsLocalSync.links());
+    assert.equal(links.length, 2, 'the board and the tabbed folder');
+    assert.ok(links.includes(boardId));
     assert.equal(await page.evaluate(() => window.__boardsLocalSync.conflicts()), 1);
     await page.keyboard.press('Escape');
     await page.locator('[id^=navbar] a', {hasText: 'My boards'}).first().click({button: 'right'});

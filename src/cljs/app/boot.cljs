@@ -109,7 +109,7 @@
   "Adds saved items: containers first (so children have somewhere to go),
   then everything else except the fixed My boards section."
   [db items]
-  (let [container? #(#{:file :folder} (:item-type %))
+  (let [container? #(#{:file :folder :multipage} (:item-type %))
         containers (filter container? items)
         others (remove #(or (container? %) (= library/folder-id (:item-id %))) items)]
     (as-> db db
