@@ -445,6 +445,29 @@
           (remeasure! vk object-id rect-before))
         nil))))
 
+(defn- on-paste
+  "A paste into the editor: what the clipboard holds goes to the editor's paste handler (through
+  common.clipboard.state/handle-paste), as plain text when shift is down (mod-shift-V). Original:
+  the editor's paste handler (WLd), on the paste event, with the clipboard's data (BLd)."
+  [vk object-id content-ref pending-caret ^js e]
+  (let [rect-before (object-rect vk object-id)
+        [anchor focus :as sel] (selection-now (.-current content-ref) pending-caret)
+        data (.-clipboardData e)
+        text (not-empty (some-> data (.getData "text/plain")))
+        html (not-empty (some-> data (.getData "text/html")))
+        files (some-> data .-files array-seq seq)]
+    ;; (A paste something else took, a table's, is left to it.)
+    (when (and sel (or text html files) (not (.-defaultPrevented e)))
+      (.preventDefault e)
+      (flow/dispatch-sync :common.clipboard.state/handle-paste
+                          {:id :editor :viewport-key vk :editor-id object-id :anchor anchor :focus focus
+                           :plain-text? (flow/sub @flow/app-db :red.keyboard/key-down? :shift)}
+                          {:text text :html html :files files
+                           :hiccup (not-empty (some-> data (.getData clipboard/hiccup-type)))})
+      (caret-after! pending-caret)
+      (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect (edited vk object-id)))
+      (remeasure! vk object-id rect-before))))
+
 (defn- on-copy
   "Copy and cut of the selection keep its blocks (hiccup) along with the
   text, so pasting it back into an editor gives the same blocks. Original:
@@ -576,7 +599,10 @@
     ;; right by character or word move the selection by the text, up, down,
     ;; home and end by the lines the text is laid out in (found from the
     ;; caret's rect); the page keys are the DOM selection's.
-    (when (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
+    ;; (Up and down pick in an open mention, emoji or slash menu: its plugin has them.)
+    (when (and (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
+               (not (and (#{"ArrowUp" "ArrowDown"} key)
+                         (or (::search-state/open @flow/app-db) (:editor.slash.state/open @flow/app-db)))))
       (when-not (#{"ArrowUp" "ArrowDown"} key) (reset! goal-x nil))
       (when-let [direction ({"ArrowLeft" :backward "ArrowRight" :forward "ArrowUp" :up "ArrowDown" :down
                              "Home" :line-start "End" :line-end} key)]
@@ -639,6 +665,10 @@
     (when (and (:page? vk) mod? (not (.-shiftKey e)) (not (.-altKey e)) (= "k" (.toLowerCase key)))
       (.preventDefault e)
       (flow/dispatch (keyword "command.state" "open-cmd-menu")))
+    ;; Mod-F searches the doc. Original: the app's search bindings (Aue, aPd).
+    (when (and (:page? vk) (= :page (object-type object)) mod? (not (.-shiftKey e)) (not (.-altKey e)) (= "f" (.toLowerCase key)))
+      (.preventDefault e)
+      (flow/dispatch :search.state.combined-menu/open-file-search (:item-id object)))
     (when (and (:page? vk) mod? (.-shiftKey e) (= "m" (.toLowerCase key)))
       (.preventDefault e)
       (when-let [[anchor focus] (sel)]
@@ -751,6 +781,8 @@
          [(conj out (with-meta (into [tag (cond-> {:class cls}
                                            (= :code k) (assoc :data-type "code")
                                            (:href attrs) (assoc :href (:href attrs))
+                                           ;; Original: the link element's attributes (vl :a).
+                                           (= :a k) (assoc :rel "noopener noreferrer" :tab-index -1 :draggable false :target "_blank")
                                            ;; The text a comment is on: its click opens the thread.
                                            ;; A mention: a chip of the name; an item's opens it.
                                            (= :ref k) (assoc :data-wc "mention"
@@ -973,6 +1005,46 @@
             (rule (str in (m :quote-block)) :margin-block "7px")
             (rule (str c " " (m :callout) " ." code-group-class) :margin-block "7px"))))))
 
+(defn- board-text-rules
+  "The rules of a board object's text in its editor (content class `content-cls`, text of
+  `font-size`): list items' bullets and numbers, placed for the text size, and the marks drawn
+  as the doc's. Original: the :default block and mark styles (yD [:default :ul] …, Y1b) over the
+  :board-text/<size> theme's :indent-spacing, :bullet-size and :base-line-height."
+  [content-cls font-size]
+  (let [{:keys [lh spacing bullet]} (layout/size-metrics font-size)
+        c (str "." content-cls)
+        m #(str "." (metrics-classes %))
+        g #(str "." (group-classes %))
+        rule (fn [sel & kvs] (str sel "{" (apply str (map (fn [[k v]] (str (name k) ":" v ";")) (partition 2 kvs))) "}"))
+        each (fn [is] (apply str (interpose "," (for [i is] (str c " " (m :ul) " ." counter-class "." ind-class "-" i "::before")))))]
+    (str
+     (rule (str c " > ." block-class ":first-child") :margin-top "0 !important")
+     (rule (str c " ." block-class) :margin "0 auto" :max-width "var(--ideal-text-width)" :position "relative")
+     (apply str (for [k [:ul :ol :checklist]]
+                  (str (rule (str c " " (m k)) :margin-top "0" :margin-bottom "0")
+                       (rule (str c " " (g k)) :margin-top "0" :margin-bottom "0"))))
+     (rule (str c " " (m :ul)) :list-style-position "outside")
+     (rule (str c " " (m :ul) "::marker") :color "transparent" :pointer-events "none")
+     (rule (str c " " (m :ul) " ." counter-class) :user-select "none")
+     (rule (str c " " (m :ul) " ." counter-class "::before") :width (px bullet) :height (px bullet)
+           :top (px (js/Math.floor (* 0.5 (- lh bullet)))) :border "1px solid" :position "absolute" :content "\"\""
+           :margin-left (px (js/Math.floor (* -0.5 (+ spacing bullet)))) :border-radius "50%" :box-sizing "border-box"
+           :pointer-events "none" :background "currentcolor")
+     (rule (each [1 4 7]) :background "transparent" :border-radius "50%")
+     (rule (each [2 5 8]) :background "currentcolor" :border-radius "0")
+     (rule (str c " " (m :ol)) :list-style-position "outside" :counter-increment "var(--counter)")
+     (rule (str c " " (m :ol) "::marker") :color "transparent" :content "counter(var(--counter))")
+     (rule (str c " " (m :ol) " ." counter-class) :user-select "none")
+     (rule (str c " " (m :ol) " ." counter-class "::before") :content "counter(var(--counter)) '.'"
+           :margin-left "-58px" :pointer-events "none" :position "absolute" :text-align "right" :width "50px"
+           :white-space "nowrap")
+     (rule (str c " " (m :checklist)) :list-style "none")
+     (rule (str c " ." (second (mark-tags :code))) :background-color "var(--color-inline-code-bg,var(--color-code-bg))"
+           :background-clip "padding-box" :border "1px solid var(--color-code-border)" :border-radius "2px"
+           :font-family "Monsical, Courier, monospace" :font-size "0.85em" :padding "2px 5px" :margin-right "1px")
+     (rule (str c " ." (second (mark-tags :highlight))) :color "inherit" :background-color "var(--color-highlight-bg)"
+           :mix-blend-mode "var(--highlight-blend-mode)"))))
+
 (def ^:private placeholder-rules
   "An empty block's placeholder: its text after the caret, faded, on one line
   cut with an ellipsis. Original: the content class's placeholder rules (nig)."
@@ -1110,10 +1182,10 @@
           [:path {:d "M4.7962 4.9004C5.0679 4.6892 5.0679 4.3108 4.7962 4.0996L0.97649 1.13032C0.59428 0.83321 0 1.07691 0 1.53075V7.4693C0 7.9231 0.59428 8.1668 0.97649 7.8697L4.7962 4.9004Z"}]]]]
        handle (block-content object eid i n block mistakes)]
       :code-block ^{:key (str id)}
-      [(if page? :code :div)
+      [:code
        (if page?
          (assoc attrs :class (cx block-class (metrics-classes :code-block)) :style {:min-height (page-lh 1)})
-         (assoc attrs :style (cond-> {:font-family layout/code-font-family :white-space "pre-wrap" :padding "0 8px"
+         (assoc attrs :style (cond-> {:display :block :font-family layout/code-font-family :white-space "pre-wrap" :padding "0 8px"
                                       :font-size (px (* 0.85 font-size)) :line-height (px (layout/line-height font-size))}
                                (:gutter block) (assoc :position :relative :padding-left (px (:pad (:gutter block)))))))
        handle
@@ -1689,10 +1761,20 @@
             ratio (if (pos? (.-width b)) (/ (.-offsetWidth base) (.-width b)) 1)]
         (.setStart range (first a) (second a))
         (.setEnd range (first f) (second f))
-        (for [^js r (array-seq (.getClientRects range))
-              :when (pos? (.-width r))]
+        ;; (A text's rect and its element's are the same: one is drawn.)
+        (distinct
+         (for [^js r (array-seq (.getClientRects range))
+              ;; (Nor the empty one at the start of a node.)
+              :when (> (.-width r) 0.5)]
           {:left (round2 (* ratio (- (.-left r) (.-left b)))) :top (round2 (* ratio (- (.-top r) (.-top b))))
-           :width (round2 (* ratio (.-width r))) :height (round2 (* ratio (.-height r)))})))))
+           :width (round2 (* ratio (.-width r))) :height (round2 (* ratio (.-height r)))}))))))
+
+(defn- link-caret
+  "The caret drawn while the link menu is open: at the end of the selection (`link-box`'s
+  :selection rects), as tall as its line."
+  [link-box]
+  (when-let [{:keys [left top width height]} (last (:selection link-box))]
+    {:left (- (+ left width) 1) :top top :height height}))
 
 (defn- selection-start-box
   "Where the selection starting at `pos` is, in the editor's own
@@ -2028,6 +2110,7 @@
                ;; composed text then replaces the selection it started on.
                copy #(on-copy vk (:item-id object) content-ref (.-current pending-caret) false %)
                cut #(on-copy vk (:item-id object) content-ref (.-current pending-caret) true %)
+               paste #(on-paste vk (:item-id object) content-ref (.-current pending-caret) %)
                hover-timer (atom nil)
                ;; Resting the pointer on a misspelled word opens its menu; so does
                ;; a right click.
@@ -2065,6 +2148,7 @@
            (.addEventListener el "contextmenu" context)
            (.addEventListener el "copy" copy)
            (.addEventListener el "cut" cut)
+           (.addEventListener el "paste" paste)
            (.addEventListener el "compositionstart" start)
            (.addEventListener el "compositionend" end)
            #(do (.removeEventListener el "beforeinput" h)
@@ -2075,6 +2159,7 @@
                 (some-> @hover-timer js/clearTimeout)
                 (.removeEventListener el "copy" copy)
                 (.removeEventListener el "cut" cut)
+                (.removeEventListener el "paste" paste)
                 (.removeEventListener el "compositionstart" start)
                 (.removeEventListener el "compositionend" end)))))
      ;; A table's editor starts over when it moves to another cell.
@@ -2125,7 +2210,7 @@
                :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
                :on-mouse-down #(do (reset! goal-x nil) (reset! (.-current pending-caret) nil))
                :id (str "editor-" eid)
-               :class (str theme-cls " contextbar-theme-pages " drop-zone-class " us-44a0e978")
+               :class (str theme-cls " contextbar-theme-pages " drop-zone-class " " (when link-box unfocused-class) " us-44a0e978")
                :style (merge editor-board-style (if (and comment? (not (:page? vk)) (not= :pages (:theme vk))) comments-theme-vars pages-theme-vars)
                              {"--ideal-text-width" "700px"}
                              (when page-metrics (page-vars page-metrics)))}
@@ -2194,11 +2279,19 @@
             extra]
            [scale-ruler eid]
            [metrics content-cls nil]
-           [synthetic-cursor (when-not link-box cursor)]
+           ;; While the link menu has the focus, the selection is drawn, with the caret at its end.
+           ;; Original: the unfocused editor's selection (Quf: its rects a pixel lower, Puf).
+           [synthetic-cursor (if link-box (link-caret link-box) cursor)]
+           (when-let [rects (seq (:selection link-box))]
+             [:div {:class "us-8b3060a4 us-2f32db7d" :style {"--selection-color" "var(--color-selection-focus)"}}
+              (for [[i {:keys [left top width height]}] (map-indexed vector rects)]
+                ^{:key i} [:span {:class "us-55767f28"
+                                  :style {:height (px (- height 2)) :left (px left) :top (px (inc top)) :width (px width)}}])])
            (when-not comment? [doc-presence/others (:item-id object) interactive-ref])
            (when-not comment? [page-search-views/layer (:item-id object) interactive-ref])
            (when (and link-box (not comment?)) [link-menu vk (:item-id object) link-box close-link!])]
-          (when-let [bar (when-not comment? @page-selection-bar)]
+          ;; (The link menu takes the bar's place. Original: the contextbar hides while it is open.)
+          (when-let [bar (when-not (or comment? link-box) @page-selection-bar)]
             [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
           (when-not comment? [doc-presence/sender (:item-id object)])
@@ -2257,7 +2350,8 @@
                       ";white-space:pre-wrap;overflow-wrap:break-word}"
                       ;; The selection is a translucent wash over the text, not the browser's.
                        (selection-rules theme-cls content-cls)
-                       placeholder-rules)]
+                       placeholder-rules
+                       (board-text-rules content-cls font-size))]
          [:div {:class (cx interactive-class (css :position :relative :height "100%"))
                 :data-wc "editor-interactive-content"}
           [:div {:class (cx interactive-dom-class (css :height "100%"))

@@ -146,7 +146,12 @@
   (when (and (<sub :app.api/logged-in?) (not (<sub :red.content-size/mini?)))
     (let [open? (<sub :search.state.combined-menu/open?)]
       [:<>
-       [kb/bindings {"defmod-j" #(do (search.views/toggle!) true)}]
+       ;; Original: Aue: defmod-f searches the open file, defmod-j and defmod-shift-f everything.
+       [kb/bindings {"defmod-j" #(do (search.views/toggle!) true)
+                     "defmod-shift-f" #(do (search.views/toggle!) true)
+                     "defmod-f" #(when-let [id (flow/<sub :app.pane.layout.state/active-item-id)]
+                                   (flow/dispatch :search.state.combined-menu/open-file-search id)
+                                   true)}]
        [titlebar/group-button {:aria {:label "Search" :expanded (boolean open?)}
                                :tooltip "Search"
                                :shortcut "defmod-j"
