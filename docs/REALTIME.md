@@ -326,6 +326,10 @@ time between messages, 18–19 ms, plus their lateness), 60–88 at 50 ms, 78–
 messages a second; was 2.6–2.7 KB/s at 10–11), a watcher hears 5.6–8.2 KB/s
 from one person moving (was ~2.2).
 
+Frame strips (what a watcher drew each frame against the true path, before and
+after) are in the lane's scratchpad: `polish/u11/strip-b1s-r2s-50-Bob.png`,
+`strip-b1s-r2s-lan-Visitor.png`.
+
 ### Round 1, three watchers at once: the original's client → round 1
 
 | link | role | cursor lag ms | cursor err px (p95) | cursor upd/s | cursor frozen | cursor jumps | cursor jerk | drag lag | drag upd/s | drag frozen | drag jumps | drag jerk | drop: jumps, off by px |
