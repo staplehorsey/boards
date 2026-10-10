@@ -81,10 +81,18 @@ await run('bring your own AI UI', async browser => {
     const allow = tab.locator('[data-wc="ai-allow-personal"]');
     assert.equal(await allow.isChecked(), true);
     await allow.click();
+    // It changes at once, before the server answers.
+    await waitFor(async () => (await allow.getAttribute('aria-checked')) === 'false', {message: 'off at once'});
     const w = await page.evaluate(() => window.__boards.workspaceId());
     await waitFor(async () => (await api(page, 'ai.get-settings', {'workspace-id': w}))['allow-personal?'] === false, {message: 'saved'});
     await allow.click();
+    await waitFor(async () => (await allow.getAttribute('aria-checked')) === 'true', {message: 'on at once'});
     await waitFor(async () => (await api(page, 'ai.get-settings', {'workspace-id': w}))['allow-personal?'] === true, {message: 'back on'});
+    // Twice in a row, without waiting for the server: it ends where the clicks left it.
+    await allow.click();
+    await allow.click();
+    await waitFor(async () => (await allow.getAttribute('aria-checked')) === 'true' &&
+      (await api(page, 'ai.get-settings', {'workspace-id': w}))['allow-personal?'] === true, {message: 'on after two clicks'});
     await closeSettings(page);
   });
 
