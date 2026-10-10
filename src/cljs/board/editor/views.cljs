@@ -544,26 +544,6 @@
     (when (and n (.contains content n))
       (some-> (if (= 3 (.-nodeType n)) (.-parentElement n) n) (.closest "[data-block-id]") .getBoundingClientRect))))
 
-(defn- native-line-move
-  "Where the browser's own move of a line `direction` (:up :down) takes the caret from the
-  selection's focus: a position of the text, or nil when it stays on its line or leaves the text.
-  The selection is left as it was. Original: nGd (setBaseAndExtent at the focus, then
-  modify \"move\" \"line\")."
-  [^js content direction]
-  (let [sel (js/window.getSelection)]
-    (when (and sel (pos? (.-rangeCount sel)) (.-modify sel) (.contains content (.-focusNode sel)))
-      (let [an (.-anchorNode sel) ao (.-anchorOffset sel)
-            fnode (.-focusNode sel) fo (.-focusOffset sel)
-            from (dom-position content fnode fo)
-            before (some-> (focus-rect content) .-top)]
-        (.setBaseAndExtent sel fnode fo fnode fo)
-        (.modify sel "move" (if (= :up direction) "backward" "forward") "line")
-        (let [nn (.-focusNode sel) no (.-focusOffset sel)
-              to (when (and nn (.contains content nn)) (dom-position content nn no))
-              after (some-> (focus-rect content) .-top)]
-          (.setBaseAndExtent sel an ao fnode fo)
-          (when (and to (not= to from) before after (not= before after)) to))))))
-
 (defn- line-target
   "Where moving one visual line `direction` (:up :down), or to the start
   or end of the line (:line-start :line-end), takes the caret: the position
@@ -586,8 +566,6 @@
       (let [at (fn [y] (when-let [cr (some-> js/document .-caretRangeFromPoint (.call js/document x y))]
                          (when-let [pos (dom-position content (.-startContainer cr) (.-startOffset cr))]
                            [pos (.-startContainer cr) (.-startOffset cr)])))]
-        (if-let [native (when (#{:up :down} direction) (native-line-move content direction))]
-          native
         (if (#{:up :down} direction)
           ;; The point just above or below the line can be in the space between two blocks:
           ;; the next line is the first one further on whose caret is on another line.
@@ -619,7 +597,7 @@
                           ;; asked again at its middle.)
                           (or (first (at mid)) pos)
                           (recur (+ y step)))))))
-          (first (at y))))))))
+          (first (at y)))))))
 
 (defn- on-key-down [vk object content-ref pending-caret open-link! ^js e]
   (let [key (.-key e)
@@ -646,7 +624,11 @@
                          (#{:up :down} direction) :line (#{:line-start :line-end} direction) :line-boundary
                          :else :character)
               plain-line? (and line? selection (not (.-metaKey e)) (not (.-ctrlKey e)) (not (.-altKey e)))
-              target (when plain-line?
+              ;; Mod-Home and mod-End: the start and the end of the text.
+              doc-edge? (and selection (#{:line-start :line-end} direction) (or (.-ctrlKey e) (.-metaKey e)) (not (.-altKey e)))
+              target (if doc-edge?
+                       (if (= :line-start direction) [(ffirst (input/sorted-blocks o)) 0] (input/end-position o))
+                       (when plain-line?
                        (let [atomic? (and (#{:up :down} direction)
                                           (input/atomic-tags (get-in o [:data :content block-id :tag])))
                              t (when-not atomic? (line-target (.-current content-ref) direction))
@@ -677,8 +659,8 @@
                            t t
                            ;; Past the first or last line: the ends of the text.
                            (= :up direction) [(first ids) 0]
-                           (= :down direction) (input/end-position o))))
-              own? (and selection (or (and plain-line? target) (move/own-move? o direction unit anchor focus)))]
+                           (= :down direction) (input/end-position o)))))
+              own? (and selection (or (and (or plain-line? doc-edge?) target) (move/own-move? o direction unit anchor focus)))]
           (if own?
             (do (.preventDefault e)
                 (flow/dispatch-sync :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit
