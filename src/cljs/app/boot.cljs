@@ -69,13 +69,16 @@
 
 (defn open-item
   "Shows item `item-id` in the pane layout and reveals the navbar. A comment
-  opens its board on the thread."
-  [db item-id]
+  opens its board on the thread. The inbox stays only for a notification's item
+  (`:in-inbox?`, notifications.state/open-notification); opening anything else
+  (the navbar, a link, a new item) leaves it, as the original's route to the
+  item does."
+  [db item-id & [{:keys [in-inbox?]}]]
   (let [item (items/get-item db item-id)]
     (when-not item (throw (js/Error. "Board does not exist")))
     (if (= :comment (:item-type item))
       (open-comment db item)
-      (-> (root/set-root-view-id db (if (flow/sub db :notifications.state/active?) :inbox ::layout/pane-layout))
+      (-> (root/set-root-view-id db (if (and in-inbox? (flow/sub db :notifications.state/active?)) :inbox ::layout/pane-layout))
           (cond-> (board? item) (ensure-task-container item))
           (layout/open-item-in-pane item-id {})
           (navbar/show-navbar)))))

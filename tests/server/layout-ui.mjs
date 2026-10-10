@@ -143,4 +143,14 @@ await run('layout-ui', async browser => {
       return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
     }), 'nothing covers the toolbar');
   });
+
+  await step('opening a board from the sidebar leaves the inbox', async () => {
+    await page.getByRole('link', {name: /Inbox/}).click();
+    await page.locator('[data-wc=inbox]').waitFor();
+    await page.locator('[id^=navbar]').getByText('Untitled board', {exact: true}).first().click();
+    // The board shows in the pane layout, not hidden behind the inbox's empty state.
+    await waitFor(async () => (await page.locator('[data-wc=inbox]').count()) === 0, {message: 'the inbox closed'});
+    await page.locator('[aria-description="Select"]').waitFor();
+    assert.equal(await page.evaluate(() => window.__boards.selectedId()), boardId);
+  });
 });
