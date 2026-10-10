@@ -4,7 +4,7 @@
 // build's). With --record, each case is printed as a JSON line with what the target showed instead,
 // to record the cases from the reference (`--target reference --record`).
 //
-//   node parity/doc-keys.mjs [--target reference|next] [--only name] [--record]
+//   node parity/doc-keys.mjs [--target reference|next] [--only name] [--shard i/n] [--record]
 import path from 'node:path';
 import {strict as assert} from 'node:assert';
 import {ROOT, startTargets, launchBrowser, runScenario} from './lib/harness.mjs';
@@ -15,7 +15,9 @@ const args = process.argv.slice(2);
 const option = name => { const i = args.indexOf('--' + name); return i >= 0 ? args[i + 1] : null; };
 const target = option('target') || 'next';
 const only = option('only');
-const cases = CASES.filter(c => !only || c.name.includes(only));
+// --shard i/n: every n-th case from the i-th (from 1), to run the cases in several processes.
+const [shard, shards] = (option('shard') || '1/1').split('/').map(Number);
+const cases = CASES.filter(c => !only || c.name.includes(only)).filter((_, i) => i % shards === shard - 1);
 const servers = await startTargets([target]);
 const browser = await launchBrowser();
 let failed = 0;

@@ -29,6 +29,9 @@
             [editor.plugin.hooks :as hooks]
             [editor.ref.preview.state]
             [editor.selection.dom :as selection-dom]
+            [editor.slash.state]
+            [red.keyboard]
+            [search.state.combined-menu]
             [editor.spelling.state]
             [editor.core.views.input :as input]
             [app.api :as api]
@@ -445,6 +448,29 @@
           (remeasure! vk object-id rect-before))
         nil))))
 
+(defn- on-paste
+  "A paste into the editor: what the clipboard holds goes to the editor's paste handler (through
+  common.clipboard.state/handle-paste), as plain text when shift is down (mod-shift-V). Original:
+  the editor's paste handler (WLd), on the paste event, with the clipboard's data (BLd)."
+  [vk object-id content-ref pending-caret ^js e]
+  (let [rect-before (object-rect vk object-id)
+        [anchor focus :as sel] (selection-now (.-current content-ref) pending-caret)
+        data (.-clipboardData e)
+        text (not-empty (some-> data (.getData "text/plain")))
+        html (not-empty (some-> data (.getData "text/html")))
+        files (some-> data .-files array-seq seq)]
+    ;; (A paste something else took, a table's, is left to it.)
+    (when (and sel (or text html files) (not (.-defaultPrevented e)))
+      (.preventDefault e)
+      (flow/dispatch-sync :common.clipboard.state/handle-paste
+                          {:id :editor :viewport-key vk :editor-id object-id :anchor anchor :focus focus
+                           :plain-text? (flow/sub @flow/app-db :red.keyboard/key-down? :shift)}
+                          {:text text :html html :files files
+                           :hiccup (not-empty (some-> data (.getData clipboard/hiccup-type)))})
+      (caret-after! pending-caret)
+      (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect (edited vk object-id)))
+      (remeasure! vk object-id rect-before))))
+
 (defn- on-copy
   "Copy and cut of the selection keep its blocks (hiccup) along with the
   text, so pasting it back into an editor gives the same blocks. Original:
@@ -462,7 +488,12 @@
         (when (pos? (.-rangeCount native))
           (.appendChild div (.cloneContents (.getRangeAt native 0))))
         (.setData data "text/plain" (clojure.string/join "\n" (map #(apply str (map :text (:leaves %))) blocks)))
-        (.setData data "text/html" (.-innerHTML div))
+        ;; The blocks go in the HTML too, which the system clipboard keeps (a type of our own it
+        ;; may not): a span whose data-whi-clipboard holds them. Original: the editor's copy
+        ;; (r0b: text/html with the span of the hiccup, C3b).
+        (let [span (js/document.createElement "span")]
+          (.setAttribute span "data-whi-clipboard" (pr-str blocks))
+          (.setData data "text/html" (str (.-outerHTML span) (.-innerHTML div))))
         (.setData data clipboard/hiccup-type (pr-str blocks))
         (when cut?
           (let [rect-before (object-rect vk object-id)]
@@ -576,7 +607,12 @@
     ;; right by character or word move the selection by the text, up, down,
     ;; home and end by the lines the text is laid out in (found from the
     ;; caret's rect); the page keys are the DOM selection's.
-    (when (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
+    ;; (Up and down pick in an open mention, emoji or slash menu: its plugin has them; so has left
+    ;; in the emoji menu, which keeps it.)
+    (when (and (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End" "PageUp" "PageDown"} key)
+               (not (and (#{"ArrowUp" "ArrowDown"} key)
+                         (or (::search-state/open @flow/app-db) (:editor.slash.state/open @flow/app-db))))
+               (not (and (= "ArrowLeft" key) (= :emoji (:mode (::search-state/open @flow/app-db))))))
       (when-not (#{"ArrowUp" "ArrowDown"} key) (reset! goal-x nil))
       (when-let [direction ({"ArrowLeft" :backward "ArrowRight" :forward "ArrowUp" :up "ArrowDown" :down
                              "Home" :line-start "End" :line-end} key)]
@@ -588,21 +624,43 @@
                          (#{:up :down} direction) :line (#{:line-start :line-end} direction) :line-boundary
                          :else :character)
               plain-line? (and line? selection (not (.-metaKey e)) (not (.-ctrlKey e)) (not (.-altKey e)))
-              target (when plain-line?
-                       (let [t (line-target (.-current content-ref) direction)
+              ;; Mod-Home and mod-End: the start and the end of the text.
+              doc-edge? (and selection (#{:line-start :line-end} direction) (or (.-ctrlKey e) (.-metaKey e)) (not (.-altKey e)))
+              target (if doc-edge?
+                       (if (= :line-start direction) [(ffirst (input/sorted-blocks o)) 0] (input/end-position o))
+                       (when plain-line?
+                       (let [atomic? (and (#{:up :down} direction)
+                                          (input/atomic-tags (get-in o [:data :content block-id :tag])))
+                             t (when-not atomic? (line-target (.-current content-ref) direction))
                              ids (map first (input/sorted-blocks o))]
                          (cond
+                           ;; On a block that is not text (an embed, a picture): the block before
+                           ;; or after it.
+                           atomic?
+                           (let [[before after] (split-with #(not= % block-id) ids)]
+                             (if (= :up direction)
+                               (if-let [id (last before)] [id (count (nodes/text (input/block-content o id)))] [block-id 0])
+                               (if-let [id (second after)] [id 0] [block-id 0])))
                            ;; The next line is out of the window: the block before or after.
                            (= :offscreen t)
                            (let [[before after] (split-with #(not= % block-id) ids)]
                              (if (= :up direction)
                                (if-let [id (last before)] [id (count (nodes/text (input/block-content o id)))] [(first ids) 0])
                                (if-let [id (second after)] [id 0] (input/end-position o))))
+                           ;; Out of the block onto the next one with text: a block that is not
+                           ;; text between (a divider, a picture) is where it stops, as the
+                           ;; original's caret does on its own.
+                           (and t (vector? t) (not= (first t) block-id))
+                           (let [[before after] (split-with #(not= % block-id) ids)
+                                 next-id (if (= :up direction) (last before) (second after))]
+                             (if (and next-id (input/atomic-tags (get-in o [:data :content next-id :tag])))
+                               [next-id 0]
+                               t))
                            t t
                            ;; Past the first or last line: the ends of the text.
                            (= :up direction) [(first ids) 0]
-                           (= :down direction) (input/end-position o))))
-              own? (and selection (or (and plain-line? target) (move/own-move? o direction unit anchor focus)))]
+                           (= :down direction) (input/end-position o)))))
+              own? (and selection (or (and (or plain-line? doc-edge?) target) (move/own-move? o direction unit anchor focus)))]
           (if own?
             (do (.preventDefault e)
                 (flow/dispatch-sync :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit
@@ -639,6 +697,10 @@
     (when (and (:page? vk) mod? (not (.-shiftKey e)) (not (.-altKey e)) (= "k" (.toLowerCase key)))
       (.preventDefault e)
       (flow/dispatch (keyword "command.state" "open-cmd-menu")))
+    ;; Mod-F searches the doc. Original: the app's search bindings (Aue, aPd).
+    (when (and (:page? vk) (= :page (object-type object)) mod? (not (.-shiftKey e)) (not (.-altKey e)) (= "f" (.toLowerCase key)))
+      (.preventDefault e)
+      (flow/dispatch :search.state.combined-menu/open-file-search (:item-id object)))
     (when (and (:page? vk) mod? (.-shiftKey e) (= "m" (.toLowerCase key)))
       (.preventDefault e)
       (when-let [[anchor focus] (sel)]
@@ -751,6 +813,8 @@
          [(conj out (with-meta (into [tag (cond-> {:class cls}
                                            (= :code k) (assoc :data-type "code")
                                            (:href attrs) (assoc :href (:href attrs))
+                                           ;; Original: the link element's attributes (vl :a).
+                                           (= :a k) (assoc :rel "noopener noreferrer" :tab-index -1 :draggable false :target "_blank")
                                            ;; The text a comment is on: its click opens the thread.
                                            ;; A mention: a chip of the name; an item's opens it.
                                            (= :ref k) (assoc :data-wc "mention"
@@ -973,6 +1037,46 @@
             (rule (str in (m :quote-block)) :margin-block "7px")
             (rule (str c " " (m :callout) " ." code-group-class) :margin-block "7px"))))))
 
+(defn- board-text-rules
+  "The rules of a board object's text in its editor (content class `content-cls`, text of
+  `font-size`): list items' bullets and numbers, placed for the text size, and the marks drawn
+  as the doc's. Original: the :default block and mark styles (yD [:default :ul] …, Y1b) over the
+  :board-text/<size> theme's :indent-spacing, :bullet-size and :base-line-height."
+  [content-cls font-size]
+  (let [{:keys [lh spacing bullet]} (layout/size-metrics font-size)
+        c (str "." content-cls)
+        m #(str "." (metrics-classes %))
+        g #(str "." (group-classes %))
+        rule (fn [sel & kvs] (str sel "{" (apply str (map (fn [[k v]] (str (name k) ":" v ";")) (partition 2 kvs))) "}"))
+        each (fn [is] (apply str (interpose "," (for [i is] (str c " " (m :ul) " ." counter-class "." ind-class "-" i "::before")))))]
+    (str
+     (rule (str c " > ." block-class ":first-child") :margin-top "0 !important")
+     (rule (str c " ." block-class) :margin "0 auto" :max-width "var(--ideal-text-width)" :position "relative")
+     (apply str (for [k [:ul :ol :checklist]]
+                  (str (rule (str c " " (m k)) :margin-top "0" :margin-bottom "0")
+                       (rule (str c " " (g k)) :margin-top "0" :margin-bottom "0"))))
+     (rule (str c " " (m :ul)) :list-style-position "outside")
+     (rule (str c " " (m :ul) "::marker") :color "transparent" :pointer-events "none")
+     (rule (str c " " (m :ul) " ." counter-class) :user-select "none")
+     (rule (str c " " (m :ul) " ." counter-class "::before") :width (px bullet) :height (px bullet)
+           :top (px (js/Math.floor (* 0.5 (- lh bullet)))) :border "1px solid" :position "absolute" :content "\"\""
+           :margin-left (px (js/Math.floor (* -0.5 (+ spacing bullet)))) :border-radius "50%" :box-sizing "border-box"
+           :pointer-events "none" :background "currentcolor")
+     (rule (each [1 4 7]) :background "transparent" :border-radius "50%")
+     (rule (each [2 5 8]) :background "currentcolor" :border-radius "0")
+     (rule (str c " " (m :ol)) :list-style-position "outside" :counter-increment "var(--counter)")
+     (rule (str c " " (m :ol) "::marker") :color "transparent" :content "counter(var(--counter))")
+     (rule (str c " " (m :ol) " ." counter-class) :user-select "none")
+     (rule (str c " " (m :ol) " ." counter-class "::before") :content "counter(var(--counter)) '.'"
+           :margin-left "-58px" :pointer-events "none" :position "absolute" :text-align "right" :width "50px"
+           :white-space "nowrap")
+     (rule (str c " " (m :checklist)) :list-style "none")
+     (rule (str c " ." (second (mark-tags :code))) :background-color "var(--color-inline-code-bg,var(--color-code-bg))"
+           :background-clip "padding-box" :border "1px solid var(--color-code-border)" :border-radius "2px"
+           :font-family "Monsical, Courier, monospace" :font-size "0.85em" :padding "2px 5px" :margin-right "1px")
+     (rule (str c " ." (second (mark-tags :highlight))) :color "inherit" :background-color "var(--color-highlight-bg)"
+           :mix-blend-mode "var(--highlight-blend-mode)"))))
+
 (def ^:private placeholder-rules
   "An empty block's placeholder: its text after the caret, faded, on one line
   cut with an ellipsis. Original: the content class's placeholder rules (nig)."
@@ -1110,10 +1214,10 @@
           [:path {:d "M4.7962 4.9004C5.0679 4.6892 5.0679 4.3108 4.7962 4.0996L0.97649 1.13032C0.59428 0.83321 0 1.07691 0 1.53075V7.4693C0 7.9231 0.59428 8.1668 0.97649 7.8697L4.7962 4.9004Z"}]]]]
        handle (block-content object eid i n block mistakes)]
       :code-block ^{:key (str id)}
-      [(if page? :code :div)
+      [:code
        (if page?
          (assoc attrs :class (cx block-class (metrics-classes :code-block)) :style {:min-height (page-lh 1)})
-         (assoc attrs :style (cond-> {:font-family layout/code-font-family :white-space "pre-wrap" :padding "0 8px"
+         (assoc attrs :style (cond-> {:display :block :font-family layout/code-font-family :white-space "pre-wrap" :padding "0 8px"
                                       :font-size (px (* 0.85 font-size)) :line-height (px (layout/line-height font-size))}
                                (:gutter block) (assoc :position :relative :padding-left (px (:pad (:gutter block)))))))
        handle
@@ -1689,10 +1793,20 @@
             ratio (if (pos? (.-width b)) (/ (.-offsetWidth base) (.-width b)) 1)]
         (.setStart range (first a) (second a))
         (.setEnd range (first f) (second f))
-        (for [^js r (array-seq (.getClientRects range))
-              :when (pos? (.-width r))]
+        ;; (A text's rect and its element's are the same: one is drawn.)
+        (distinct
+         (for [^js r (array-seq (.getClientRects range))
+              ;; (Nor the empty one at the start of a node.)
+              :when (> (.-width r) 0.5)]
           {:left (round2 (* ratio (- (.-left r) (.-left b)))) :top (round2 (* ratio (- (.-top r) (.-top b))))
-           :width (round2 (* ratio (.-width r))) :height (round2 (* ratio (.-height r)))})))))
+           :width (round2 (* ratio (.-width r))) :height (round2 (* ratio (.-height r)))}))))))
+
+(defn- link-caret
+  "The caret drawn while the link menu is open: at the end of the selection (`link-box`'s
+  :selection rects), as tall as its line."
+  [link-box]
+  (when-let [{:keys [left top width height]} (last (:selection link-box))]
+    {:left (- (+ left width) 1) :top top :height height}))
 
 (defn- selection-start-box
   "Where the selection starting at `pos` is, in the editor's own
@@ -1762,16 +1876,19 @@
                                                       anchor focus)]
                        (flow/dispatch-sync :editor.link.plugin.insert-link.state/open (:item-id object) anchor focus)
                        (set-link-box! (assoc (selection-start-box (.-current interactive-ref) (.-current content-ref) start)
+                                             ;; (What a cancel gives back: the selection, forwards, as the original.)
+                                             :range {:anchor start :focus end}
                                              :href (link-state/href-at (input/object @flow/app-db vk (:item-id object)) anchor focus)
                                              :selection (selection-rects (.-current interactive-ref) (.-current content-ref) start end)))))
         close-link! (fn [confirmed?]
-                      (set-link-box! nil)
-                      (when-let [el (.-current content-ref)]
-                        (.focus el)
-                        (if confirmed?
-                          (caret-after! (.-current pending-caret))
-                          (some->> (:last-selection (flow/sub @flow/app-db :editor.link.plugin.insert-link.state/menu (:item-id object)))
-                                   (place-caret! el)))))
+                      (let [range (:range link-box)]
+                        (set-link-box! nil)
+                        (when-let [el (.-current content-ref)]
+                          (.focus el)
+                          (if confirmed?
+                            (caret-after! (.-current pending-caret))
+                            (some->> (or range (:last-selection (flow/sub @flow/app-db :editor.link.plugin.insert-link.state/menu (:item-id object))))
+                                     (place-caret! el))))))
         font-size (:font-size (editor/text-style object))
         ;; Mistakes found in a block's text as it is now (ones of text since
         ;; changed are stale).
@@ -1923,7 +2040,18 @@
              good (atom nil)
              ;; The drawn caret where the selection is now. (The selection in a field of the
              ;; editor's own, the block menu's search line, leaves it where it was in the text.)
-             redraw-cursor! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))
+             redraw-cursor! #(let [c (when-not (let [^js n (some-> (js/window.getSelection) .-anchorNode)
+                                                     ^js el (if (= 1 (some-> n .-nodeType)) n (some-> n .-parentElement))]
+                                                 ;; (A table's cells have their own caret; on the table as a
+                                                 ;; whole there is none, as in the original.)
+                                                 (or (some-> el (.closest "[data-wc=table-block]"))
+                                                     ;; (Nor on a block that isn't text, which is
+                                                     ;; selected as a whole: an embed, a picture.)
+                                                     (when-let [[_ [id]] (some-> (.-current content-ref) dom-selection)]
+                                                       (input/atomic-tags
+                                                        (get-in (input/object @flow/app-db vk (:item-id object))
+                                                                [:data :content id :tag])))))
+                                       (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size)))
                                    elsewhere? (let [^js sel (js/window.getSelection)
                                                     content (.-current content-ref)]
                                                 (and (:page? vk) content sel (.-anchorNode sel)
@@ -1959,10 +2087,15 @@
                         ;; Original: the zen mode plugin's scroller (RYf).
                         (if (and (:page? vk) c
                                  (flow/sub @flow/app-db :page.zen-mode.state/typewriter-active? (:item-id object)))
-                          (let [prev (.-current typewriter-prev)]
-                            (when (and prev (not= prev (:top c)))
-                              (some-> (.-current interactive-ref) (.closest "[data-wc=page-viewport]")
-                                      (.scrollBy #js {:top (- (:top c) prev) :behavior "instant"})))
+                          ;; (And the caret's line is kept at the middle of the page: the
+                          ;; original's scroll of the cursor to the center, gvd :center.)
+                          (let [^js base (.-current interactive-ref)
+                                ^js viewport (some-> base (.closest "[data-wc=page-viewport]"))]
+                            (when (and viewport (not= (.-current typewriter-prev) (:top c)))
+                              (let [vr (.getBoundingClientRect viewport)
+                                    line-mid (+ (.-top (.getBoundingClientRect base)) (:top c) (/ (:height c) 2))
+                                    d (js/Math.round (- line-mid (+ (.-top vr) (/ (.-height vr) 2))))]
+                                (when-not (zero? d) (.scrollBy viewport #js {:top d :behavior "instant"}))))
                             (set! (.-current typewriter-prev) (:top c)))
                           (set! (.-current typewriter-prev) nil))
                         ;; The context bar's text controls act on the selection.
@@ -2038,6 +2171,7 @@
                ;; composed text then replaces the selection it started on.
                copy #(on-copy vk (:item-id object) content-ref (.-current pending-caret) false %)
                cut #(on-copy vk (:item-id object) content-ref (.-current pending-caret) true %)
+               paste #(on-paste vk (:item-id object) content-ref (.-current pending-caret) %)
                hover-timer (atom nil)
                ;; Resting the pointer on a misspelled word opens its menu; so does
                ;; a right click.
@@ -2078,6 +2212,7 @@
            (.addEventListener el "contextmenu" context)
            (.addEventListener el "copy" copy)
            (.addEventListener el "cut" cut)
+           (.addEventListener el "paste" paste)
            (.addEventListener el "compositionstart" start)
            (.addEventListener el "compositionend" end)
            #(do (.removeEventListener el "beforeinput" h)
@@ -2088,6 +2223,7 @@
                 (some-> @hover-timer js/clearTimeout)
                 (.removeEventListener el "copy" copy)
                 (.removeEventListener el "cut" cut)
+                (.removeEventListener el "paste" paste)
                 (.removeEventListener el "compositionstart" start)
                 (.removeEventListener el "compositionend" end)))))
      ;; A table's editor starts over when it moves to another cell.
@@ -2133,12 +2269,20 @@
                                     blocks (map first (input/sorted-blocks o))]
                                 (->> blocks (drop-while #(not= % (first start))) (take-while #(not= % (first end)))
                                      (concat [(first end)]) (filter some?)))
-                              [])))]
+                              [])))
+            ;; Typewriter mode turned on: the caret's line goes to the middle at once; the text at
+            ;; another size or width: the caret is drawn where the text took it (the selection's
+            ;; handler does both).
+            _ (react/use-effect
+               (fn []
+                 (js/requestAnimationFrame #(js/document.dispatchEvent (js/Event. "selectionchange")))
+                 js/undefined)
+               #js [(boolean typewriter?) (pr-str page-metrics)])]
         [:div {:data-wc (if comment? "editor-comment" "editor-page")
                :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
                :on-mouse-down #(do (drop-outside-anchor! %) (reset! goal-x nil) (reset! (.-current pending-caret) nil))
                :id (str "editor-" eid)
-               :class (str theme-cls " contextbar-theme-pages " drop-zone-class " us-44a0e978")
+               :class (str theme-cls " contextbar-theme-pages " drop-zone-class " " (when link-box unfocused-class) " us-44a0e978")
                :style (merge editor-board-style (if (and comment? (not (:page? vk)) (not= :pages (:theme vk))) comments-theme-vars pages-theme-vars)
                              {"--ideal-text-width" "700px"}
                              (when page-metrics (page-vars page-metrics)))}
@@ -2207,11 +2351,19 @@
             extra]
            [scale-ruler eid]
            [metrics content-cls nil]
-           [synthetic-cursor (when-not link-box cursor)]
+           ;; While the link menu has the focus, the selection is drawn, with the caret at its end.
+           ;; Original: the unfocused editor's selection (Quf: its rects a pixel lower, Puf).
+           [synthetic-cursor (if link-box (link-caret link-box) cursor)]
+           (when-let [rects (seq (:selection link-box))]
+             [:div {:class "us-8b3060a4 us-2f32db7d" :style {"--selection-color" "var(--color-selection-focus)"}}
+              (for [[i {:keys [left top width height]}] (map-indexed vector rects)]
+                ^{:key i} [:span {:class "us-55767f28"
+                                  :style {:height (px (- height 2)) :left (px left) :top (px (inc top)) :width (px width)}}])])
            (when-not comment? [doc-presence/others (:item-id object) interactive-ref])
            (when-not comment? [page-search-views/layer (:item-id object) interactive-ref])
            (when (and link-box (not comment?)) [link-menu vk (:item-id object) link-box close-link!])]
-          (when-let [bar (when-not comment? @page-selection-bar)]
+          ;; (The link menu takes the bar's place. Original: the contextbar hides while it is open.)
+          (when-let [bar (when-not (or comment? link-box) @page-selection-bar)]
             [bar vk (:item-id object) #(some-> (.-current interactive-ref) .-parentElement)])
           (when-not comment? [slash-views/menu vk])
           (when-not comment? [doc-presence/sender (:item-id object)])
@@ -2270,7 +2422,8 @@
                       ";white-space:pre-wrap;overflow-wrap:break-word}"
                       ;; The selection is a translucent wash over the text, not the browser's.
                        (selection-rules theme-cls content-cls)
-                       placeholder-rules)]
+                       placeholder-rules
+                       (board-text-rules content-cls font-size))]
          [:div {:class (cx interactive-class (css :position :relative :height "100%"))
                 :data-wc "editor-interactive-content"}
           [:div {:class (cx interactive-dom-class (css :height "100%"))

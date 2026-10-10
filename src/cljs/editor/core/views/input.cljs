@@ -463,9 +463,9 @@
 
 (defn selection-blocks
   "The text from `start` to `end` (in order) as blocks to paste:
-  [{:tag :indent :checked? :leaves}]. The first one has no tag (it continues
-  the block pasted into). Original: the editor's copy, which keeps the
-  blocks' hiccup (paste-hiccup's data)."
+  [{:tag :indent :checked? :leaves}], each with its block's kind (the first gives it to the block
+  it is pasted at the start of, as any pasted block does). Original: the editor's copy, which
+  keeps the blocks' hiccup, the first block's tag too."
   [o start end]
   (let [blocks (sorted-blocks o)
         i (block-index blocks (first start))
@@ -478,9 +478,9 @@
                      [_ after] (nodes/split-leaves leaves from)
                      [kept _] (nodes/split-leaves (nodes/leaves (nodes/build after)) (- to from))]]
            (cond-> {:leaves (vec kept)}
-             (> k i) (assoc :tag (:tag block :p) :indent (:indent block 0)
-                              :quote-level (:quote-level block 0) :callout-level (:callout-level block 0))
-             (and (> k i) (= :checklist (:tag block))) (assoc :checked? (boolean (:checked? block))))))))
+             true (assoc :tag (:tag block :p) :indent (:indent block 0)
+                         :quote-level (:quote-level block 0) :callout-level (:callout-level block 0))
+             (= :checklist (:tag block)) (assoc :checked? (boolean (:checked? block))))))))
 
 (defn set-caret
   "Where the caret goes once the edit is rendered: a position, or
@@ -506,6 +506,15 @@
    [#"^\*\*\*$" (constantly {:tag :divider :deco :diamonds})]
    [#"^(>+) $" (fn [[_ q]] {:quote (count q)})]])
 
+(defn- shortcuts?
+  "Whether the editor of `o` takes the markdown shortcuts: a doc, and the text of a board object
+  (not a table's cell, a wireframe component's or a frame's name). Original: the markdown-shortcuts
+  plugin of the doc and board editors."
+  [o]
+  (let [t (get-in o [:data :object-type])]
+    (and t (not= :comment t) (not= :fresh-table t) (not= :frame t) (not= :code t)
+         (not (str/starts-with? (name t) "w-")))))
+
 (defn- block-shortcut
   "What the text `text` typed at `pos` ([block-id offset]) of a doc makes of
   its block, when the block's text before the caret is then a shortcut
@@ -513,15 +522,18 @@
   [o [id off] text]
   (let [block (get-in o [:data :content id])
         before (str (subs (nodes/text (:content block)) 0 off) text)]
-    (when (and (= :page (get-in o [:data :object-type]))
+    (when (and (shortcuts? o)
                (not (#{:title :code-block} (:tag block)))
                (not (atomic-tags (:tag block)))
                (<= (count before) 10))
       (some (fn [[re f]]
               (when-let [m (re-matches re before)]
                 (let [r (f (if (string? m) [m] m))]
-                  ;; (Already a block of that kind: nothing to do.)
-                  (when-not (and (:tag r) (= (:tag r) (:tag block :p)) (not= :checklist (:tag r)))
+                  ;; (Already a block of that kind: nothing to do. A board object's text has no
+                  ;; quotes or dividers.)
+                  (when-not (or (and (:tag r) (= (:tag r) (:tag block :p)) (not= :checklist (:tag r)))
+                                (and (not= :page (get-in o [:data :object-type]))
+                                     (or (:quote r) (= :divider (:tag r)))))
                     (assoc r :length (count before))))))
             block-shortcuts))))
 
@@ -585,7 +597,7 @@
         block (get-in o [:data :content id])
         text (nodes/text (:content block))
         tail (subs text (max 0 (- off 24)) off)
-        m (when (and (:page? vk) block (not= :code-block (:tag block))
+        m (when (and (shortcuts? o) (not (:draft-id vk)) block (not= :code-block (:tag block))
                      (not-any? #(= :code (nodes/mark-key %)) (marks-at-pos o pos)))
             (.exec symbol-re tail))]
     (if-not m
@@ -615,7 +627,7 @@
   marked doesn't end with a space. Original: the inline shortcuts of the
   markdown-shortcuts hook (Z2b, R2b, S2b)."
   [db vk object-id [id off] typed]
-  (when-let [mark (and (:page? vk) (get inline-shortcuts typed))]
+  (when-let [mark (and (not (:draft-id vk)) (get inline-shortcuts typed))]
     (let [o (object db vk object-id)
           block (get-in o [:data :content id])
           text (nodes/text (:content block))
@@ -625,9 +637,10 @@
                  (loop [j (dec close)]
                    (cond (neg? j) nil
                          (= typed (subs text j (inc j)))
-                         (when (or (zero? j) (re-find #"\W" (subs text (dec j) j))) j)
+                         ;; (Not doubled on its left either: "**b**" stays as it is.)
+                         (when (or (zero? j) (and (re-find #"\W" (subs text (dec j) j)) (not= typed (subs text (dec j) j)))) j)
                          :else (recur (dec j)))))]
-      (when (and open (not= :code-block (:tag block))
+      (when (and open (shortcuts? o) (not= :code-block (:tag block))
                  (not-any? #(= :code (nodes/mark-key %)) (marks-at-pos o [id close])))
         (let [content (-> (:content block)
                           (nodes/delete-range close off)
@@ -642,6 +655,27 @@
                                                                (nodes/marks-at content (dec close)))})
               (assoc ::caret end)))))))
 
+(def atomic-tags
+  "The blocks that are not text: a picture, a file, a card, a divider, an embed, a table."
+  #{:divider :image :attachment :nest :embed :table})
+
+(defn- type-after-atomic
+  "Text typed with the caret on a block that is not text (a divider, a picture…): a paragraph of
+  it after that block, with the caret at its end. Original: the reference types into a new
+  paragraph after the divider the caret is on."
+  [db vk o [id _] text]
+  (let [blocks (sorted-blocks o)
+        i (block-index blocks id)
+        idx (str-index/key-between (:idx (val (nth blocks i))) (some-> (nth blocks (inc i) nil) val :idx))
+        new-id (random-uuid)
+        b (get-in o [:data :content id])
+        db (before-edit db o text [[id 0] [id 0]])
+        o (assoc-in o [:data :content new-id] (cond-> {:tag :p :idx idx :content [text] :indent 0}
+                                                  (:quote-level b) (assoc :quote-level (:quote-level b))))]
+    (-> (save-object db vk o)
+        (dissoc ::pending-marks)
+        (assoc ::caret [new-id (count text)]))))
+
 (defn insert-replacement-text!
   "Replaces the selection from `anchor` to `focus` with `text` (a soft
   return when \"\\n\"). The plugins may take the text over first (a
@@ -650,6 +684,9 @@
   (Uhg), the transform-keyboard-input and on-insert-nodes-at-focus hooks."
   [db vk object-id anchor focus text]
   (if-let [o (object db vk object-id)]
+    (if (and (= anchor focus) (vector? anchor) (not= "\n" text)
+             (atomic-tags (get-in o [:data :content (first anchor) :tag])))
+      (type-after-atomic db vk o anchor text)
     (if-let [shortcut (when (= anchor focus) (block-shortcut o anchor text))]
       (apply-shortcut db vk o anchor text shortcut)
     (let [{handled :db :keys [handled?]}
@@ -667,7 +704,7 @@
               caret [(first start) (+ (second start) (count text))]
               db (or (inline-shortcut db vk object-id caret text)
                      (replace-symbol db vk object-id caret))]
-          (hooks/run hooks/on-insert-nodes-at-focus-hook db object-id vk text)))))
+          (hooks/run hooks/on-insert-nodes-at-focus-hook db object-id vk text))))))
     db))
 
 (flow/reg-event ::insert-replacement-text! insert-replacement-text!)
@@ -681,11 +718,11 @@
                  (nodes/build (concat before (map #(update % :marks (fn [ms] (into (vec marks) ms))) leaves) after))))))
 
 (defn- retag-block
-  "Block `id` of `o` as the pasted block `block` ({:tag :indent :checked?})
+  "Block `id` of `o` as the pasted block `block` ({:tag :indent :checked? :quote-level})
   makes it. Original: the merge-block op's PPk (Tyb)."
-  [o id {:keys [tag indent checked?]}]
+  [o id {:keys [tag indent checked?] :as block}]
   (update-in o [:data :content id]
-             #(cond-> (assoc % :tag tag :indent (or indent 0))
+             #(cond-> (merge (assoc % :tag tag :indent (or indent 0)) (select-keys block [:quote-level :callout-level :syntax]))
                 (= :checklist tag) (assoc :checked? (boolean checked?))
                 (not= :checklist tag) (dissoc :checked?))))
 
@@ -705,8 +742,13 @@
           [first-block & more] blocks
           len #(reduce + (map (comp count :text) %))
           o (-> (delete-between o start end) (insert-leaves start (:leaves first-block) marks))
+          ;; At the start of a block, the first pasted block gives it its kind (not to a picture,
+          ;; a divider…). Original: the merge-block op (set-block-attrs where the caret is at the
+          ;; block's start, switchable-block?).
+          own (get-in o [:data :content (first start) :tag] :p)
           o (cond-> o
-              (and (zero? (second start)) (#{:ul :ol :checklist} (:tag first-block)))
+              (and (zero? (second start)) (:tag first-block) (not= :title own)
+                   (not (atomic-tags own)) (not (atomic-tags (:tag first-block))))
               (retag-block (first start) first-block))
           [o pos] (reduce (fn [[o [id off]] {:keys [tag indent checked? leaves] :as block}]
                             (let [new-id (random-uuid)
@@ -766,10 +808,6 @@
   (insert-blocks! db vk object-id anchor focus
                   (for [line (str/split (str/replace text #"\r\n?" "\n") #"\n" -1)]
                     {:tag :p :indent 0 :quote-level 0 :callout-level 0 :leaves (if (seq line) [{:text line :marks []}] [])})))
-
-(def atomic-tags
-  "The blocks that are not text: a picture, a file, a card, a divider, an embed, a table."
-  #{:divider :image :attachment :nest :embed :table})
 
 (defn- atomic-neighbour
   "The id of the atomic block `direction` (:backward, :forward) of the caret at

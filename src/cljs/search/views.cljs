@@ -12,6 +12,7 @@
             [items.state]
             [page.search.state :as page-search]
             [page.search.views :as page-search-views]
+            [reagent.core :as r]
             [items.views.meta :as meta]
             [items.url]
             [red.keyboard.views :as kb]
@@ -127,7 +128,20 @@
                :else "Workspace")]]]
       [results text scope]]]))
 
+(defn- click-outside
+  "Closes the search on a click anywhere outside the popup (the page under it then has the click).
+  Original: the popup's on-click-outside (asd, HS)."
+  []
+  (r/with-let [on-click (fn [^js e]
+                          (when-not (some-> (js/document.getElementById "search-views-popup") (.contains (.-target e)))
+                            (flow/dispatch ::menu/close)
+                            (flow/dispatch ::menu/reset)
+                            (flow/dispatch ::page-search/reset)))
+               _ (js/document.addEventListener "click" on-click)]
+    nil
+    (finally (js/document.removeEventListener "click" on-click))))
+
 (defn search-popup
   "Shown while the global search is open."
   []
-  (when (<sub ::menu/open?) [elevated {} [popup]]))
+  (when (<sub ::menu/open?) [:<> [click-outside] [elevated {} [popup]]]))

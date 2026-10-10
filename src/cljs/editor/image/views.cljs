@@ -9,6 +9,7 @@
             [app.api :as api]
             [board.attachment.model :as attachment-model]
             [board.attachment.upload :as upload]
+            [clojure.string :as str]
             [common.icon :refer [icon]]
             [editor.core.state.clipboard]
             [editor.core.views.field :as field]
@@ -20,14 +21,55 @@
 (def ^:private blue "rgb(35,134,222)")
 (def ^:private page-vk {:page? true})
 
-(defn- file-block [attrs attachment]
-  [:figure (assoc attrs :content-editable false
+(declare download!)
+
+(def ^:private trap
+  "Where the caret is on a picture or file block (it is selected as a whole): a spot of text
+  before and after it, as the original's block has."
+  [:span {:content-editable true :suppress-content-editable-warning true
+          :class "selection-trap us-02a20706 us-3d0e5c37 us-3d8ee0f3 us-a7b331c0 us-e2682575 us-29a0b051 us-968353c9 us-4286499f"}
+   "\uFEFF"])
+
+(defn- file-icon
+  "The tile of a file's type: its color, and its extension between two lines. Original: the
+  attachment block's file icon (the card's QUe in HTML)."
+  [attachment]
+  [:div {:class "us-18c54492 us-56a6cb64 us-095ad1d2 us-53606eab us-92cab5c4"
+         :style {:background-color (attachment-model/mime-info (:mime-type attachment) :color)
+                 :color "var(--us-fg-on-color-31249f46)" :width "40px" :height "40px"}}
+   [:svg {:width 20 :height 20 :view-box "0 0 20 20" :fill "none" :preserve-aspect-ratio "xMidYMid slice"
+          :class "us-697757cf us-c54375ed us-f24a24a4 us-90a05528" :style {:flex-basis "20px"}}
+    [:g {:class "us-8ec666ab"}
+     [:path {:opacity "0.5" :d "M3 4L6 1L16 1C16.5523 1 17 1.44772 17 2V4" :stroke "currentColor" :stroke-width 2 :stroke-linecap "round"}]
+     [:path {:opacity "0.5" :d "M3 17V18C3 18.5523 3.44772 19 4 19H16C16.5523 19 17 18.5523 17 18V17" :stroke "currentColor"
+             :stroke-width 2 :stroke-linecap "round"}]
+     [:text {:y 10 :x 10 :text-anchor "middle" :font-size 10 :font-weight "bold" :fill "currentColor" :dy 1
+             :dominant-baseline "central" :font-family "Dinsical, system-ui, sans-serif"}
+      (some-> (attachment-model/extension attachment) str/upper-case)]]]])
+
+(defn- file-block
+  "A file of a doc: a card of its type's tile, its name and type and size, and a download button.
+  Original: the attachment block (its section card)."
+  [attrs attachment]
+  [:figure (assoc attrs
                   :style {:position :relative :margin "calc(var(--page-lh) * 0.66) auto 0" :padding 0
                           :max-width "var(--ideal-text-width)"})
-   [:div {:style {:display :flex :flex-direction :column :padding "8px 12px" :border "1px solid var(--color-image-border, var(--us-border-subtle-7ef9e9b5))"
-                  :border-radius "6px" :font-size "calc(var(--page-fs) * 0.8333)"}}
-    [:span {:style {:font-weight 600}} (attachment-model/display-name attachment)]
-    [:span {:style {:color "var(--us-fg-subtle-ec02c4a4)"}} (attachment-model/info-text attachment)]]])
+   trap
+   [:section {:class "us-18c54492 us-c7fd745c us-49cc43dd us-3423d080 us-095ad1d2 us-6af6dbd8 us-49dd779b us-aa0a7021 us-17979cfb us-70ba5c6d us-193fa91d us-2f32db7d"
+              :content-editable false}
+    [file-icon attachment]
+    [:div {:class "us-095ad1d2 us-4c8942f4 us-687a0a88 us-969368ba us-53606eab us-14d2eb58 us-e4c41574"}
+     [:h1 {:class "us-41c86ec1 us-6431b0d5 us-73b7d22a us-56b39a98 us-68b53c54" :style {:margin-top 0}}
+      [:span {:class "us-697757cf us-14d2eb58 us-55dfc0f6"}
+       [:span {:class "us-6065b53b us-ac9c5eed us-8fdbf696 us-64bbc3ec us-f24a24a4"} (attachment-model/display-name attachment)]]]
+     [:p {:class "us-1b8ccb6f us-41de6933" :style {:margin 0}} (attachment-model/info-text attachment)]]
+    [:button {:type "button" :aria-description "Download file" :aria-label "Download file"
+              :class "us-99278b9d us-75801d75 us-0874e10e us-65cc9983 us-387392d1 us-089367ae us-f24a24a4 us-d90531eb us-a2710146 us-373e3e65 us-0998193c"
+              :style {:width "40px" :height "40px" :display :flex :align-items :center :justify-content :center}
+              :on-mouse-down #(.preventDefault %)
+              :on-click (fn [^js e] (.stopPropagation e) (download! attachment))}
+     [icon {:icon :download-20}]]]
+   trap])
 
 ;; ---------------------------------------------------------------------------
 ;; The bar
@@ -223,9 +265,11 @@
                            (.addEventListener js/window "mousemove" move)
                            (.addEventListener js/window "mouseup" up)))
           centered? (not= "text-left" fit)]
-      [:figure (assoc attrs :content-editable false
+      [:figure (assoc attrs
                       :style {:position :relative :margin "calc(var(--page-lh) * 0.66) auto 0" :padding 0
                               :max-width "var(--ideal-text-width)"})
+       trap
+       [:div {:content-editable false}
        (when (and selected? (not cropping?)) [kb/bindings {"esc" (fn [] (flow/dispatch ::state/deselect) true)}])
        [:div {:data-wc "image-frame" :ref #(reset! frame %)
               :style {:position :relative :width (if text-fit? "100%" (some-> w (str "px"))) :max-width "100%"
@@ -259,7 +303,8 @@
                   :on-key-down #(.stopPropagation %)
                   :style {:display :block :width (if text-fit? "100%" (some-> w (str "px"))) :max-width "100%" :box-sizing :border-box
                           :margin (if centered? "6px auto 0" "6px 0 0") :padding 0 :border 0 :outline 0 :background :none
-                          :font-size "calc(var(--page-fs) * 0.78)" :color "var(--color-image-caption, var(--us-fg-subtler-5522f09d))" :font-family :inherit}}])])
+                          :font-size "calc(var(--page-fs) * 0.78)" :color "var(--color-image-caption, var(--us-fg-subtler-5522f09d))" :font-family :inherit}}])]
+       trap])
     (finally (.removeEventListener js/document "mousedown" outside!))))
 
 (defn block

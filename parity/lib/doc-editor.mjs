@@ -19,6 +19,8 @@ export async function newDoc(page) {
 // of the blocks and the selection after each key from the recorded ones, as lines.
 // With `record`, nothing is compared: each step gets the blocks and the selection seen.
 export async function playCase(page, settle, c, {record = false} = {}) {
+  // (Copy and paste go through the system clipboard.)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   await newDoc(page);
   await page.keyboard.type('T');
   await page.keyboard.press('Enter');
@@ -27,11 +29,13 @@ export async function playCase(page, settle, c, {record = false} = {}) {
   for (const step of c.steps) {
     if (step.type !== undefined) await page.keyboard.type(step.type, {delay: 15});
     else if (step.click) await page.locator(step.click).first().click();
+    else if (step.paste) await page.evaluate(pasteInto, step.paste);
     else await page.keyboard.press(step.press);
     await settle();
     const d = await page.evaluate(readDoc);
     if (record) { step.blocks = d.blocks; step.selection = d.selection; continue; }
-    const label = step.type !== undefined ? `type ${JSON.stringify(step.type)}` : step.click ? `click ${step.click}` : `press ${step.press}`;
+    const label = step.type !== undefined ? `type ${JSON.stringify(step.type)}` : step.click ? `click ${step.click}`
+      : step.paste ? `paste ${JSON.stringify(step.paste)}` : `press ${step.press}`;
     if (JSON.stringify(d.blocks) !== JSON.stringify(step.blocks))
       diffs.push(`${label}: blocks ${JSON.stringify(d.blocks)}, expected ${JSON.stringify(step.blocks)}`);
     if (JSON.stringify(d.selection) !== JSON.stringify(step.selection))
@@ -43,6 +47,14 @@ export async function playCase(page, settle, c, {record = false} = {}) {
     if (diffs.length) break;
   }
   return diffs;
+}
+
+// A paste of `data` ({type: content}, as a clipboard holds it) where the focus is, as the browser
+// sends it.
+export function pasteInto(data) {
+  const dt = new DataTransfer();
+  for (const [k, v] of Object.entries(data)) dt.setData(k, v);
+  (document.activeElement || document.body).dispatchEvent(new ClipboardEvent('paste', {clipboardData: dt, bubbles: true, cancelable: true}));
 }
 
 // The doc as {blocks: [{tag, text, ...}], selection: {anchor: [i, offset], focus}, caretRect, cursor}:

@@ -45,12 +45,15 @@
         [tooltip {:tooltip (when-not @open? "Options") :alignment :left :distance 10}
          [:button {:type "button" :aria-description "Options"
                    :class "us-549127c8 us-7578df0f us-d4f9a0f0 us-089367ae us-2f55575a us-0874e10e us-75801d75 us-978cff86"
+                   ;; (A press keeps the doc's focus and caret, as the exit button's does.)
+                   :on-mouse-down #(.preventDefault %)
                    :on-click #(c/toggle-on-click % open? :hide-on-escape? true)}
           [icon {:icon :focus-mode-settings-40}]]]
         (when @open?
           [:div {:class "us-b714648c us-cb9d2777 us-795f0aa8 us-366ec544 us-81cb602c us-c54f19f1 contextbar-theme-dark"
                  :style {"--shortcut-bg-color" "var(--us-bg-shortcut-elevated-d8f0b109)"
                          "--shortcut-color" "var(--us-fg-base-elevated-88b39708)"}
+                 :on-mouse-down #(.preventDefault %)
                  :on-click #(.stopPropagation %)}
            (when supported? [option-row "Full screen" :fullscreen? options])
            [option-row "Paragraph focus" :p-focus? options]

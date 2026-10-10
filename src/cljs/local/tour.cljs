@@ -53,8 +53,12 @@
 (defonce ^:private state (r/atom nil)) ; {:steps [...] :index n}, nil when hidden
 (defonce ^:private tick (r/atom 0))
 
-(defn- parity-run? []
+(defonce ^:private parity-run
+  ;; Read as the app loads: opening an item puts its address in the bar without the query, which
+  ;; happens before the tour is installed.
   (.has (js/URLSearchParams. js/location.search) "parity"))
+
+(defn- parity-run? [] parity-run)
 
 (defn- storage-get [k] (try (js/localStorage.getItem k) (catch :default _ nil)))
 (defn- storage-set! [k v] (try (js/localStorage.setItem k v) (catch :default _ nil)))

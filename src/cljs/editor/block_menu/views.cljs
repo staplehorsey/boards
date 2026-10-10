@@ -14,9 +14,9 @@
   (js/setTimeout #(when-let [place! (:place-caret! @selection-dom/current)] (place!)) 0))
 
 (def ^:private elsewhere-kinds
-  "The kinds whose choice gives the keyboard to something else (a table's cell, the templates, the
+  "The kinds whose choice gives the keyboard to something else (a table's cell, an embed's address, the templates, the
   link menu) or opens another item: the doc doesn't take it back."
-  #{:table :template :external-link :board :doc :folder})
+  #{:table :template :external-link :board :doc :folder :embed})
 
 (defn- chosen!
   "After `kind` was chosen: the doc has the keyboard again, unless the kind took it elsewhere."

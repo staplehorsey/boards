@@ -149,13 +149,14 @@
 
 (defn move-focus
   "The cell `step` cells on (1, or -1 for the one before) in reading order of the
-  focused one has the focus, in input mode when this one was; at either end of
-  the table it stays. Original: move-anchor-focus (Tab, shift-Tab)."
+  focused one has the focus (the cell, not its text: typing starts its input); at either end of
+  the table it stays. Original: move-anchor-focus (Tab, shift-Tab), which the reference shows
+  outlining the next cell."
   [db id step]
   (let [table (table-state/table db id)]
     (if-let [cell (focused-cell db id)]
       (if-let [next (table-model/next-cell table cell step)]
-        (focus-cell db id next (= id (::input db)))
+        (focus-cell db id next false)
         db)
       db)))
 

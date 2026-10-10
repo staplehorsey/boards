@@ -150,7 +150,9 @@
     [content/surface {:class "us-44a0e978" :style {:background-color "var(--us-bg-page-b93984ee)"}}
      [:div {:class "us-687a0a88 us-4bff2973" :id (zen/zen-element-id item-id)}
       [:div {:class (str "viewport" pane-id " us-c5e76ab1 us-095ad1d2 us-4c8942f4 us-e52094c5 us-1f455b90 us-0e160099 us-7dd10d07 us-29a0b051 us-4286499f us-a7b331c0 us-2c0f3c06")
-             :style {:flex 1 :overflow-y :auto :scrollbar-gutter :stable :position :relative :background-color "var(--us-bg-page-b93984ee)"}
+             ;; (Placed by its classes, absolute at the top left, as tall as the full-screen element:
+             ;; the original measures its height into the style.)
+             :style {:height "100%" :overflow-y :auto :scrollbar-gutter :stable :background-color "var(--us-bg-page-b93984ee)"}
              :data-wc "page-viewport"}
        [:div {:class "us-095ad1d2 us-24ea800e us-4c8942f4"}
         [:div {:class "us-687a0a88 us-969368ba"}

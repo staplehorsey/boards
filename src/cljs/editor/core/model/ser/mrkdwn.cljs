@@ -58,8 +58,9 @@
             (if structure?
               {:tag ({1 :h1 2 :h2} (count hashes) :h3) :indent 0 :text text}
               {:tag :p :indent 0 :text text})
-            (if-let [[_ text] (re-find #"^>\s?(.*)$" line)]
-              (cond-> {:tag :p :indent 0 :text text} structure? (assoc :quote-level 1))
+            ;; (Each > is a level of quote. Original: GVb.)
+            (if-let [[_ marks text] (re-find #"^(>+)\s?(.*)$" line)]
+              (cond-> {:tag :p :indent 0 :text text} structure? (assoc :quote-level (count marks)))
               {:tag :p :indent 0 :text line})))))))
 
 (defn- code-line [text syntax]
@@ -69,9 +70,10 @@
 (defn parse-blocks
   "The blocks of pasted markdown `text`, one per line: [{:tag :indent
   :checked? :leaves}] (leaves without marks of their own). `opts`:
-  :structure? reads headings, quotes and fenced code."
+  :structure? reads headings, quotes and fenced code; :skip-empty? makes no block of an empty line
+  (outside fenced code), as a paste into an editor does (original: FVb, a blank line is none)."
   ([text] (parse-blocks text nil))
-  ([text {:keys [structure?]}]
+  ([text {:keys [structure? skip-empty?]}]
    (loop [out [] lines (clojure.string/split (clojure.string/replace text #"\r\n?" "\n") #"\n" -1) fence nil]
      (if-let [line (first lines)]
        (cond
@@ -81,6 +83,7 @@
          (and structure? (re-find #"^\s*```" line))
          (let [lang (not-empty (clojure.string/trim (clojure.string/replace line #"^\s*```" "")))]
            (recur out (rest lines) {:syntax (if lang (keyword (clojure.string/lower-case lang)) :auto)}))
+         (and skip-empty? (clojure.string/blank? line)) (recur out (rest lines) fence)
          ;; A rule is a divider.
          (and structure? (re-find #"^\s*(?:[-*_]\s*){3,}$" line))
          (recur (conj out {:tag :divider :indent 0 :quote-level 0 :callout-level 0 :leaves []}) (rest lines) fence)
@@ -91,6 +94,28 @@
                                        :leaves (mapv #(update % :text restore) (inline-leaves text [])))))
                   (rest lines) fence)))
        out))))
+
+(def ^:private table-line #"^\s*\|(.+\|)+\s*$")
+(def ^:private table-rule #"^\s*\|(\s*:?-+:?\s*\|)+\s*$")
+
+(defn- table-cells
+  "The cells of a line of a markdown table, their text trimmed (an escaped bar is a bar)."
+  [line]
+  (let [inner (-> (clojure.string/trim line) (subs 1) (clojure.string/replace #"\|\s*$" ""))]
+    (mapv #(clojure.string/trim (clojure.string/replace % "\u0000" "|"))
+          (clojure.string/split (clojure.string/replace inner "\\|" "\u0000") #"\|" -1))))
+
+(defn table
+  "The rows of `text` when it is all a markdown table (a head, its rule, then rows): [[cell-leaves]],
+  the rule left out; else nil. Original: the table lines of the markdown paste (JVb)."
+  [text]
+  (let [lines (remove clojure.string/blank? (clojure.string/split (clojure.string/replace text #"\r\n?" "\n") #"\n"))]
+    (when (and (>= (count lines) 2) (every? #(re-find table-line %) lines) (re-find table-rule (second lines)))
+      (let [rows (map table-cells (cons (first lines) (drop 2 lines)))
+            width (count (first rows))]
+        (vec (for [r rows]
+               (vec (for [i (range width)]
+                      (mapv #(update % :text restore) (inline-leaves (protect (get r i "")) []))))))))))
 
 (def ^:private markdown-hint #"(?m)[#*_`>|~\[]|^- |^ {0,3}-{3}|^\d+\. ")
 
