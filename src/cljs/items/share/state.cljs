@@ -11,7 +11,8 @@
             [app.root.state :as root]
             [items.state :as items]
             [team.state.workspace-teams]
-            [uni.flow :as flow]))
+            [uni.flow :as flow]
+            [workspace.state.members :as members]))
 
 (def modal-id ::share-dialog)
 
@@ -40,14 +41,18 @@
 
 (defn show-share-menu
   "Opens the Share dialog of item `item-id`, on `:initial-tab` (:share, or
-  :embed for a board). Original: show-share-menu."
+  :embed for a board). It reads the item's shares, public access and
+  requests, and the workspace's members (whom Invite suggests, and how many
+  the permissions count). Original: show-share-menu."
   [db item-id & [{:keys [initial-tab]}]]
-  (-> (dissoc db ::error)
-      (root/set-modal-view modal-id {:item-id item-id :initial-tab initial-tab})
-      (load-shares item-id)
-      (load-public item-id)
-      (load-link-access)
-      (load-access-requests item-id)))
+  (let [w (:active-workspace-id db)]
+    (cond-> (-> (dissoc db ::error)
+                (root/set-modal-view modal-id {:item-id item-id :initial-tab initial-tab})
+                (load-shares item-id)
+                (load-public item-id)
+                (load-link-access)
+                (load-access-requests item-id))
+      w (-> (members/load-members w) (members/load-stats w)))))
 
 (flow/reg-event ::show-share-menu show-share-menu)
 
@@ -96,6 +101,22 @@
                       (.then (fn [_] (flow/dispatch ::done) (flow/dispatch ::load-public item-id)))
                       (.catch #(flow/dispatch ::failed (message-of %))))
                   (-> db (dissoc ::error) (assoc ::busy? true))))
+
+(flow/reg-event ::reset-public
+                ;; The item's own public access goes: the folder it is in decides again.
+                ;; Original: the share menu's Reset (QTf).
+                (fn [db item-id]
+                  (-> (api/service! "items.set-public-access" {:item-id item-id :reset true})
+                      (.then (fn [_] (flow/dispatch ::done) (flow/dispatch ::load-public item-id)))
+                      (.catch #(flow/dispatch ::failed (message-of %))))
+                  (-> db (dissoc ::error) (assoc ::busy? true))))
+
+(flow/reg-event ::change-share
+                ;; Another role for a share: the same person or team, shared with again.
+                (fn [db item-id {:keys [kind email grantee-id]} role]
+                  (share! db item-id "items.share" (cond-> {:item-id item-id :role role}
+                                                     (= "team" kind) (assoc :team-id grantee-id)
+                                                     (not= "team" kind) (assoc :email email)))))
 
 (flow/reg-event ::unshare
                 (fn [db item-id share-id]

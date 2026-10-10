@@ -80,6 +80,7 @@
                       :style field-style
                       :ref #(reset! field- %)
                       :role :listbox
+                      :aria-disabled (when disabled? true)
                       :data-value (if (keyword? value) (name value) (str value))
                       :on-mouse-down #(.preventDefault %)
                       :on-click (fn [^js e]

@@ -68,12 +68,14 @@
                       (if selected? "us-9d56a754 us-a2adb5f5" "us-714f15b5"))}
      (str n "x")]))
 
-(defn- switch
-  "A toggle. Original: SHg (the switch component) with its pinned classes."
-  [{:keys [checked? disabled? on-change label]}]
-  [:button (cond-> {:type :button :role :switch :aria-label label
+(defn switch
+  "A toggle. Original: SHg (the switch component) with its pinned classes.
+  Without `on-change` it only shows the state, for a row that toggles it
+  when clicked anywhere (the share menu's link options, SHg)."
+  [{:keys [checked? disabled? on-change label data-wc]}]
+  [:button (cond-> {:type :button :role :switch :aria-label label :data-wc data-wc
                     :disabled disabled?
-                    :on-click #(on-change (not checked?))
+                    :on-click (when on-change #(on-change (not checked?)))
                     :class (cx "us-22e00d6b us-9d025e6c"
                                (cond checked? "us-093c43a6 us-c45d9500 us-142dd59f us-089367ae"
                                      disabled? "us-97631ce6"

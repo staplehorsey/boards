@@ -1,233 +1,646 @@
 (ns items.share.views
-  "The Share dialog of a board or folder and the list of what is shared with
-  the user. Original: the share menu (Vfi) and the navbar's shared-with-me
-  group.
-  Server mode only: the local app has nobody to share with."
+  "The share menu's Share tab for a board or folder, as the original lays it
+  out (lUf: eUf, the link options, hUf with gUf and qTf):
+
+  - **Copy link**: the item's one address. Who it opens for is set only by
+    the permissions below. For a board, \"Include board position\" and \"Open
+    in presentation mode\" change what it copies (and copy it).
+  - **Permissions**, \"Inherited from\" the folder it is in (or Reset, once
+    the item has a setting of its own): who can open it. The workspace's
+    people (you, the workspace's or team's editors and viewers, or the
+    workspace's members), and anyone with a link, with its password and
+    anonymous comments or edits under it.
+  - **Invite**: a role and \"name or email\", suggesting the workspace's
+    members and teams; then the people and teams it is shared with, each
+    with its role (or Remove).
+  - **Access requests**, from people who asked for it.
+
+  Server mode only; the local editions' Share button explains that sharing
+  needs a server (local.sync-views)."
   (:require [account.state.user]
             [app.api]
             [app.root.state]
+            [board.present.state]
             [board.viewport.main.state]
             [board.viewport.state]
             [board.views.embed :as embed]
-            [items.url]
+            [clojure.string :as str]
             [command.registry :as registry]
             [app.root.views :as root-views]
-            [clojure.string :as str]
+            [common.avatar :refer [avatar]]
             [common.button :as button]
-            [common.checkbox :refer [checkbox]]
             [common.fancy-input :refer [fancy-input]]
-            [common.select :as select]
+            [common.fixed-menu :as fixed-menu]
             [common.icon :refer [icon]]
-            [items.model :as model]
+            [common.link :refer [link]]
+            [common.select :as select]
             [items.export.views :as export-views]
+            [items.model :as model]
             [items.share.state :as state]
             [items.state]
             [items.state.access]
+            [items.url]
             [items.url.opts :as opts]
+            [items.views.meta :as meta]
             [items.views.titlebar :as titlebar]
             [local.sync-views :as sync-views]
             [red.keyboard.views :as kb]
             [reagent.core :as r]
-            [uni.core :refer [css]]
             [team.state.workspace-teams]
+            [uni.core :refer [css cx]]
             [uni.flow :as flow :refer [<sub]]
-            [workspace.state.get]))
+            [workspace.settings.state]
+            [workspace.state.get]
+            [workspace.state.members]))
 
 (defn- close! [] (flow/dispatch :app.root.state/close-modal))
 
-(def ^:private roles [["viewer" "Can view"] ["commenter" "Can comment"] ["editor" "Can edit"]])
+;; ---------------------------------------------------------------------------
+;; Pieces. Original: lSf (the divider), GSf (a row's round icon), HSf (its
+;; avatar), FSf (a count), NSf (an item chip), $W.ISf (the access words).
 
-(defn- field
-  "A text field: the original's fancy input (in the menu, its elevated look)."
-  [{:keys [style read-only] :as props}]
-  [fancy-input (merge (dissoc props :style :read-only)
-                      {:size :s :read-only? read-only :container-style (merge {:flex 1 :min-width 0} (select-keys style [:flex]))})])
+(defn- divider [& [class]]
+  [:div {:class (cx (css :height "1px" :background-color "oklch(60% .0289 248/.15)") class)}])
 
-(defn- role-select
-  "Original: the share menu's role select (the original's select, $W.vSf)."
-  [value on-change & [label]]
-  [select/select {:value value :aria {:aria-label (or label "Access")} :on-change on-change
-                  :options (for [[v title] roles] {:value v :label title})}])
+(defn- round-icon [icon-name]
+  [:span {:class (css :width "30px" :height "30px" :background-color (v :bg-accent-gray-alt-elevated) :border-radius "100%"
+                      :display :flex :align-items :center :justify-content :center :margin-right "12px" "us-a773fba5")}
+   [icon {:icon icon-name :class (css :color (v :fg-base-elevated))}]])
 
-(defn- section [title & children]
-  (into [:div {:style {:display :flex :flex-direction :column :gap "6px"}}
-         [:div {:style {:font-size "14px" :font-weight 600}} title]]
-        children))
+(defn- row-avatar [av]
+  [:span {:class (css :margin-right "12px" :width "30px" :height "30px" "us-c6c3cbb2 us-a773fba5")}
+   [avatar {:avatar av :size 30}]])
 
-(defn- row [& children]
-  (into [:div {:style {:display :flex :gap "8px" :align-items :center}}] children))
+(defn- count-badge
+  "How many people a row stands for: opens the workspace's people."
+  [n]
+  (when (and n (pos? n))
+    [:button {:type :button :data-wc :share-count
+              :on-click (fn [] (close!) (flow/dispatch :workspace.settings.state/open-settings :members))
+              :class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "12px" :font-weight 500 :line-height 1.4 "us-c4081d0a")
+                         (css :display :inline-block :background-color (v :bg-accent-gray-alt-elevated))
+                         [(css "&:hover" {:background-color (v :bg-strong-elevated)})]
+                         [(css "&:focus" {:box-shadow "0 0 0 1px var(--border-focus-elevated)"})]
+                         (css :color (v :fg-base-elevated) :height "20px" :line-height "14px" :margin-left "8px" :padding-top "3px"
+                              :padding-inline "4px" :padding-bottom "4px" :min-width "20px" :text-align :center :border-radius "3px"
+                              :position :relative :top "-1px" :outline-style :none))}
+     n]))
 
-(defn- person-form [item-id]
-  (r/with-let [email (r/atom "") role (r/atom "viewer")]
-    (let [busy? (<sub ::state/busy?)
-          add! #(when-not (str/blank? @email)
-                  (flow/dispatch ::state/share-with-person item-id (str/trim @email) @role)
-                  (reset! email ""))]
-      [section "People"
-       [row
-        [field {:type :email :placeholder "Email address" :aria-label "Email address" :value @email
-                 :data-wc :share-email
-                 :on-change #(reset! email (.. % -target -value))
-                 :on-key-down #(when (= "Enter" (.-key %)) (add!))}]
-        [role-select @role #(reset! role %) "Person's access"]
-        [button/styled-button {:variant :primary :size :s :disabled? busy? :data-wc :share-add-person :on-click add!}
-         "Share"]]])))
+(defn- item-chip
+  "A folder's icon and name, opening it. Original: NSf."
+  [item & [{:keys [class icon-size]}]]
+  [link {:route (<sub :items.url/labeled-route item) :on-click close! :data-wc :share-inherited-chip
+         :class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500 :line-height 1 "us-86e79ae0")
+                    (css :display :inline-flex :align-items :center :padding-block "3px" :padding-inline "8px" :cursor :pointer
+                         :color (v :fg-base-elevated) :border-radius "2px" :overflow :hidden :background-color (v :gel-shade-base))
+                    [(css "&:hover" {:background-color (v :gel-shade-strong)})]
+                    class)}
+   [:span {:class (css :display :inline-block :margin-right "4px" :vertical-align :bottom)}
+    [meta/item-icon item {:size (or icon-size 16) :padding 0}]]
+   [:span {:class (css :overflow :hidden :text-overflow :ellipsis :white-space :nowrap "us-dae0b73e us-7abbff65 us-bc32e561")}
+    (meta/display-label item)]])
 
-(defn- team-form [item-id]
-  (r/with-let [team (r/atom "") role (r/atom "viewer")]
-    (let [teams (vals (<sub :team.state.workspace-teams/active-workspace-teams))]
-      (when (seq teams)
-        [section "Teams"
-         [row
-          [select/select {:value @team :aria {:aria-label "Team" :data-wc :share-team} :style {:flex 1}
-                          :options (into [{:value "" :label "Choose a team"}]
-                                         (for [t teams] {:value (str (:team-id t)) :label (:name t)}))
-                          :on-change #(reset! team %)}]
-          [role-select @role #(reset! role %) "Team's access"]
-          [button/styled-button {:variant :primary :size :s :data-wc :share-add-team
-                                 :disabled? (str/blank? @team)
-                                 :on-click #(flow/dispatch ::state/share-with-team item-id @team @role)}
-           "Share"]]]))))
+(defn- access-label
+  "Original: $W.ISf (\"has\" for one, \"have\" for many)."
+  [access singular?]
+  (case access
+    ("disabled" :disabled) (if singular? "has no access" "have no access")
+    ("view" "viewer" :view) "can view"
+    ("comment" "commenter" :comment) "can comment"
+    ("readwrite" "editor" :readwrite) "can edit"
+    (str access)))
+
+(def ^:private field-class
+  "The share menu's selects. Original: tMg."
+  (cx (css :background-color (v :bg-button-secondary-alt-elevated) :color (v :fg-subtle-elevated) :box-shadow :none)
+      [(css "&:hover" {:background-color (v :bg-button-secondary-alt-hover-elevated)})]))
+
+(def ^:private label-class
+  (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "16px" :font-weight 400 :line-height 1 "us-36903da7")
+      (css :line-height "20px")))
+
+(def ^:private hint-class
+  "Original: vTf's words."
+  (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 400 :line-height 1.4 "us-f3b60761")
+      (css :color (v :fg-subtler-elevated) :margin-top "10px")))
+
+(defn- access-row
+  "One row of the permissions: an icon or avatar, the label (with \"(you)\"),
+  a description, and the access: \"owner\", or a select. Original: HTf."
+  [{:keys [icon-name av label owner? description access options on-change changeable? singular? aria-label data-wc]
+    :or {singular? true}}]
+  [:div {:class (css :display :flex :align-items :center :padding "15px") :data-wc :share-access-row}
+   (cond icon-name [:div {:class (when description (css :align-self :flex-start))} [round-icon icon-name]]
+         av [row-avatar av])
+   [:div {:class (css :display :flex :flex-direction :column)}
+    [:div {:class label-class}
+     label
+     (when owner? [:span {:class (css :margin-left "8px" :opacity ".5")} "(you)"])]
+    description]
+   (if owner?
+     [:div {:class (css :margin-left :auto)} "owner"]
+     [select/select {:value access :aria (cond-> {:aria-label aria-label} data-wc (assoc :data-wc data-wc))
+                     :class (cx (css :margin-left :auto) (when description (css :align-self :flex-start :margin-top "-5px")))
+                     :field-class field-class
+                     :disabled? (not changeable?)
+                     :options (for [{v :access :keys [disabled?]} options]
+                                {:value v :disabled? disabled? :label (access-label v singular?)})
+                     :on-change on-change}])])
+
+;; ---------------------------------------------------------------------------
+;; Copy link, with the board's link options. Original: eUf (bUf copies and
+;; says "Link copied" for a second), the link-extra-options* of a board (THg,
+;; UHg over SHg) and enrich-url (UIg: the view or presentation after an @).
+
+(defonce ^:private copied? (r/atom false))
+(defonce ^:private include-pos? (r/atom false))
+(defonce ^:private presentation? (r/atom false))
+
+(defn- write-clipboard! [text]
+  (or (some-> js/navigator .-clipboard (.writeText text) (.catch (fn [_] nil)))
+      (let [ta (js/document.createElement "textarea")]
+        (set! (.-value ta) text)
+        (.appendChild js/document.body ta)
+        (.select ta)
+        (js/document.execCommand "copy")
+        (.remove ta))))
+
+(defn- copy! [url]
+  (when url
+    (write-clipboard! url)
+    (reset! copied? true)
+    (js/setTimeout #(reset! copied? false) 1000)))
+
+(defn- share-url
+  "What Copy link copies: the item's address, and for a board the view or
+  presentation the options ask for."
+  [item-id]
+  (let [item (<sub :items.state/item item-id)
+        url (when item (<sub :items.url/labeled-url item))
+        vk (<sub :board.viewport.main.state/selected-file-viewport-key)
+        view (when (and vk (= item-id (:file-id vk))) (<sub :board.viewport.state/visible-canvas-rect vk))
+        o (when (embed/embeddable? item)
+            (opts/encode {:vw (when (and @include-pos? (not @presentation?) view) (select-keys view [:x :y :width :height]))
+                          :presentation? @presentation?}))]
+    (when url (str url (when o (str "@" o))))))
+
+(defn- copy-link-button [url]
+  [button/styled-button {:variant :primary :tint :green :size :s :data-wc :share-copy-link
+                         :class (css :width "100%")
+                         :data-link url
+                         :on-click (fn [^js e] (.stopPropagation e) (copy! url))}
+   [button/button-icon (if @copied? :check-2-20 :link-20)]
+   [button/centered (if @copied? "Link copied" "Copy link")]])
+
+(defn- link-option
+  "A switch the whole row toggles, copying the link again after it.
+  Original: SHg."
+  [{:keys [on? disabled? set-on title data-wc copy-link]}]
+  [:div {:class (cx (css :display :flex :align-items :center) (when-not disabled? (css :cursor :pointer))
+                    (css :margin-top "20px"))
+         :on-click (fn [^js e]
+                     (.stopPropagation e)
+                     (when-not disabled?
+                       (set-on (not on?))
+                       (js/setTimeout copy-link 200)))}
+   [:div {:class (css :font-size "15px" :flex-grow 1)} title]
+   [export-views/switch {:checked? (boolean on?) :disabled? (boolean disabled?) :label title :data-wc data-wc}]])
+
+(defn- link-options
+  "A board's: Include board position, and Open in presentation mode when it
+  has frames to present. Each turns the other off."
+  [item-id copy-link]
+  (let [vk (<sub :board.viewport.main.state/selected-file-viewport-key)
+        board-vk (when (and vk (= item-id (:file-id vk))) vk)]
+    [:<>
+     [link-option {:on? @include-pos? :disabled? @presentation? :set-on #(reset! include-pos? %)
+                   :title "Include board position" :data-wc :share-include-position :copy-link copy-link}]
+     (when (and board-vk (<sub :board.present.state/can-present? board-vk))
+       [link-option {:on? @presentation? :disabled? @include-pos? :set-on #(reset! presentation? %)
+                     :title "Open in presentation mode" :data-wc :share-presentation :copy-link copy-link}])]))
+
+;; ---------------------------------------------------------------------------
+;; Permissions
+
+(defn- parent-folder
+  "The folder an item is in, which its permissions come from. Original: RTf
+  shows it for a board's or folder's parent."
+  [item]
+  (let [parent (<sub :items.state/item (:parent-id item))]
+    (when (and parent (or (model/folder-like? parent) (= :file (:item-type parent)))) parent)))
+
+(defn- permissions-header
+  "\"Permissions\", then where they come from: \"Inherited from\" the folder,
+  or Reset once the item has its own. Original: gUf's head, STf (RTf, QTf)."
+  [item {:keys [own? can-change?]}]
+  [:div {:class (css :display :flex :margin-top "21px" :align-items :center :height "22px")}
+   [:div {:class (cx (css :text-transform :uppercase :letter-spacing "1.2px" :font-family "Dinsical,system-ui,sans-serif"
+                          :font-size "15px" :font-weight 700 :line-height 1.2 "us-d0054f8c")
+                     (css :margin-right "16px"))}
+    "Permissions"]
+   (if own?
+     (when can-change?
+       [:button {:type :button :data-wc :share-reset
+                 :on-click #(flow/dispatch ::state/reset-public (:item-id item))
+                 :class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 400 :line-height 1 "us-e5736bec")
+                            (css :line-height "16px" :margin-left :auto :display :inline-block :padding-block "3px" :padding-inline "10px"
+                                 :cursor :pointer :color (v :fg-base-elevated) :background-color (v :bg-button-secondary-alt-elevated))
+                            [(css "&:hover" {:background-color (v :bg-button-secondary-alt-hover-elevated)})]
+                            (css :border-radius "3px"))}
+        "Reset"])
+     (when-let [parent (parent-folder item)]
+       [:div {:class (css :display :flex :white-space :nowrap :overflow :hidden :align-items :center :margin-left :auto)
+              :data-wc :share-inherited}
+        [:div {:class (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500 :line-height 1 "us-86e79ae0")}
+         "Inherited from "]
+        [item-chip parent {:class (css :margin-left "4px")}]]))])
+
+(def ^:private fixed-access [{:access "readwrite"}])
+
+(defn- people-rows
+  "Who opens the item by being in the workspace: in a member's own section,
+  them (the owner) and the workspace's members, who have no access; in a
+  team's section, the team's members; else the workspace's editors and
+  viewers. Our server gives these by the workspace's roles, so they show
+  but don't change here. Original: LTf and MTf."
+  [item-id]
+  (let [user (<sub :account.state.user/user)
+        workspace (<sub :workspace.state.get/active-workspace)
+        w (:workspace-id workspace)
+        section (<sub ::state/section-id item-id)
+        team (when section (<sub :team.state.workspace-teams/section-team section))
+        {:keys [members editors]} (when w (<sub :workspace.state.members/stats w))
+        viewers (when (and members editors) (- members editors))]
+    (cond
+      (and section (= section (:private-section-id workspace)))
+      [:<>
+       [access-row {:av (assoc user :user-id (:user-id user)) :label (or (not-empty (:name user)) (:email user)) :owner? true}]
+       [divider]
+       [access-row {:icon-name :building-20 :label [:span "Workspace members" [count-badge members]]
+                    :singular? false :access "disabled" :options [{:access "disabled"}] :changeable? false
+                    :aria-label "Workspace members" :data-wc :share-workspace-members}]]
+
+      team
+      [access-row {:icon-name :people-outlined-20 :label [:span (str (:name team) " team members")]
+                   :access "readwrite" :options fixed-access :changeable? false :singular? false
+                   :aria-label "Team members" :data-wc :share-team-members}]
+
+      :else
+      [:<>
+       [access-row {:icon-name :building-20 :label [:span "Workspace editors" [count-badge editors]]
+                    :access "readwrite" :options fixed-access :changeable? false :singular? false
+                    :aria-label "Workspace editors" :data-wc :share-workspace-editors}]
+       (when (and viewers (pos? viewers))
+         [:<>
+          [divider]
+          [access-row {:icon-name :building-20 :label [:span "Workspace viewers" [count-badge viewers]]
+                       :access "view" :options [{:access "view"}] :changeable? false :singular? false
+                       :aria-label "Workspace viewers" :data-wc :share-workspace-viewers}]])])))
 
 (def ^:private public-options
-  "Original: OTf with ISf's words."
-  [["disabled" "No access"] ["view" "Can view"] ["comment" "Can comment"] ["readwrite" "Can edit"]])
+  "Original: OTf."
+  [{:access "disabled"} {:access "view"} {:access "comment"} {:access "readwrite"}])
 
-(defn- public-password
-  "The public access's password: add one (8 characters at least), change or
-  remove it. Original: ATf."
-  [item-id password?]
-  (r/with-let [editing? (r/atom false) password (r/atom "")]
-    (let [save! #(when (>= (count @password) 8)
+(defn- public-row
+  "Anyone with a link: who the link opens for without an account. Where the
+  workspace turned public links off, it says so and doesn't change.
+  Original: PTf."
+  [item-id {:keys [access can-change?]} links-allowed?]
+  [access-row {:icon-name :globe-abstract-20 :label [:span "Anyone with a link"]
+               :access (if links-allowed? access "disabled") :options public-options
+               :changeable? (and can-change? links-allowed?)
+               :aria-label "Anyone with a link"
+               :data-wc (when links-allowed? :share-public-access)
+               :description (when-not links-allowed?
+                              [:span {:data-wc :share-links-disabled
+                                      :class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 400 :line-height 1 "us-e5736bec")
+                                                 (css :color (v :fg-subtler-elevated) :margin-top "6px"))}
+                               "Public link access is turned off for this workspace."])
+               :on-change #(flow/dispatch ::state/set-public-access item-id {:access %})}])
+
+(defn- sub-row
+  "A setting under Anyone with a link: a divider, a round icon, the words
+  and a switch. Original: ATf's and DTf's rows."
+  [icon-name title control & more]
+  (into [:div {:class (css :padding-inline "15px" :padding-bottom "20px")}
+         [divider (css :margin-bottom "20px")]
+         [:div {:class (css :display :flex :align-items :center)}
+          [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "16px" :font-weight 400 :line-height 1 "us-36903da7")
+                            (css :line-height "20px" :display :flex :align-items :center :flex-grow 1))}
+           [round-icon icon-name]
+           title]
+          control]]
+        more))
+
+(defn- password-row
+  "Require password: on, the link asks for it (8 characters at least; kept
+  hashed, so the field sets a new one rather than showing it). One set on a
+  folder above says so, with the folder. Original: ATf (uTf, xTf, vTf)."
+  [item-id {:keys [password? inherited-from]}]
+  (r/with-let [wanted? (r/atom false) editing? (r/atom false) password (r/atom "")]
+    (let [inherited (when (and password? inherited-from) (<sub :items.state/item inherited-from))
+          on? (or password? @wanted?)
+          save! #(when (>= (count @password) 8)
                    (flow/dispatch ::state/set-public-access item-id {:password @password})
                    (reset! password "")
-                   (reset! editing? false))]
-      (if (or @editing? (not password?))
-        [row
-         [field {:type :password :placeholder (if password? "New password" "Password (optional)") :aria-label "Link password"
-                  :value @password :data-wc :share-link-password :auto-complete "new-password"
-                  :on-change #(reset! password (.. % -target -value))
-                  :on-key-down #(case (.-key %) "Enter" (save!) "Escape" (do (.stopPropagation %) (reset! editing? false)) nil)}]
-         [button/styled-button {:variant :secondary :size :s :data-wc :share-save-password
-                                :disabled? (< (count @password) 8) :on-click save!}
-          "Set password"]]
-        [row
-         [:span {:data-wc :share-has-password :style {:flex 1 :opacity 0.8 :font-size "13px"}} "Password protected"]
-         [button/styled-button {:variant :flat :size :s :data-wc :share-set-password :on-click #(reset! editing? true)}
-          "Change password"]
-         [button/styled-button {:variant :flat :size :s :data-wc :share-remove-password
-                                :on-click #(flow/dispatch ::state/set-public-access item-id {:password nil})}
-          "Remove password"]]))))
+                   (reset! editing? false)
+                   (reset! wanted? false))]
+      [sub-row :lock-outline-20 "Require password"
+       [export-views/switch {:checked? on? :label "Require password" :data-wc :share-require-password
+                             :disabled? (boolean inherited)
+                             :on-change (fn [on]
+                                          (reset! password "")
+                                          (reset! editing? false)
+                                          (if on
+                                            (reset! wanted? true)
+                                            (do (reset! wanted? false)
+                                                (when password? (flow/dispatch ::state/set-public-access item-id {:password nil})))))}]
+       (cond
+         inherited
+         [:p {:class hint-class :data-wc :share-has-password}
+          "This password is inherited from "
+          [item-chip inherited {:icon-size 12
+                                :class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "12px" :font-weight 500 :line-height 1 "us-07b906f9")
+                                           (css :padding-block "3px" :padding-inline "6px" :transform "translateY(2px)" :margin-right "2px" "us-d86a72d3"))}]
+          ". Change it there."]
 
-(defn- public-form
-  "Anyone with a link: the item's own address opens for anyone, with the
-  access chosen here. Original: PTf, ATf and DTf."
-  [item-id]
-  (let [{:keys [access url inherited-from can-change? allow-visitor-updates] :as public} (<sub ::state/public item-id)
-        item (<sub :items.state/item item-id)
-        link (or (when item (<sub :items.url/labeled-url item)) url)
-        on? (and public (not= "disabled" access))]
-    (cond
-      (nil? public) nil
-      (not (<sub ::state/links-allowed?))
-      [section "Anyone with a link"
-       [:div {:style {:opacity 0.7 :font-size "13px"} :data-wc :share-links-disabled}
-        "Public link access is turned off for this workspace."]]
-      :else
-      [section "Anyone with a link"
-       [row
-        [:span {:style {:flex 1 :font-size "13px" :opacity 0.8}}
-         (if inherited-from "Set on the folder it is in. Change it here for this one." "Anyone who opens its link, without an account.")]
-        [select/select {:value access :aria {:aria-label "Anyone with a link" :data-wc :share-public-access}
-                        :disabled? (not can-change?)
-                        :options (for [[v title] public-options] {:value v :label title})
-                        :on-change #(flow/dispatch ::state/set-public-access item-id {:access %})}]]
-       (when (and on? can-change? (#{"comment" "readwrite"} access))
-         [checkbox {:checked? (boolean allow-visitor-updates) :data-wc :share-allow-anonymous
-                    :on-change #(flow/dispatch ::state/set-public-access item-id {:allow-visitor-updates %})}
-          (str "Allow anonymous comments" (when (= "readwrite" access) " and edits"))])
-       (when (and on? can-change?) [public-password item-id (:password? public)])
-       (when (and on? link)
-         [row
-          [field {:type :text :read-only true :value link :aria-label "Share link" :data-wc :share-link
-                  :on-focus #(.select (.-target %))}]
-          [button/styled-button {:variant :flat :size :s :on-click #(some-> js/navigator .-clipboard (.writeText link))}
-           "Copy"]])])))
+         (and on? (or (not password?) @editing?))
+         [:<>
+          [:div {:class (css :display :flex :align-items :center :gap "8px" :margin-top "10px")}
+           [fancy-input {:type :password :size :m :placeholder (if password? "New password" "Password") :aria-label "Link password"
+                         :auto-focus? true :value @password :data-wc :share-link-password :auto-complete "new-password"
+                         :container-style {:flex 1 :min-width 0}
+                         :on-change #(reset! password (.. % -target -value))
+                         :on-key-down #(case (.-key %)
+                                         "Enter" (save!)
+                                         "Escape" (when @editing? (.stopPropagation %) (reset! editing? false))
+                                         nil)}]
+           [button/styled-button {:variant :secondary :size :s :data-wc :share-save-password
+                                  :disabled? (< (count @password) 8) :on-click save!}
+            "Set password"]]
+          [:p {:class hint-class}
+           "At least 8 characters. This password will be required to access any nested files and folders."]]
 
-(defn- option-switch
-  "Original: the share menu's options, the original's checkbox ($W.Efe) with its words."
-  [checked? disabled? label on-change data-wc]
-  [checkbox {:checked? (boolean checked?) :disabled? (boolean disabled?) :data-wc data-wc :on-change on-change} label])
+         password?
+         [:p {:class hint-class :data-wc :share-has-password}
+          "Anyone opening the link enters the password. "
+          [:button {:type :button :data-wc :share-set-password :on-click #(reset! editing? true)
+                    :class (cx (css :color (v :fg-subtler-elevated)) [(css "&:hover" {:color (v :fg-subtle-elevated)})]
+                               (css :text-decoration-line :underline))}
+           "Change password"]])])))
 
-(defn- board-link
-  "The board's own address to copy, with \"Include board position\" (the part of the board
-  that shows now, after an @) and \"Open in presentation mode\": the second turns the first
-  off, as in the original. Original: the share menu's THg and UHg with board-url-opts (UIg)."
-  [item-id]
-  (r/with-let [pos? (r/atom false) present? (r/atom false)]
-    (let [item (<sub :items.state/item item-id)
-          url (when item (<sub :items.url/labeled-url item))
-          vk (<sub :board.viewport.main.state/selected-file-viewport-key)
-          view (when (and vk (= item-id (:file-id vk))) (<sub :board.viewport.state/visible-canvas-rect vk))
-          opts (opts/encode {:vw (when (and @pos? view) (select-keys view [:x :y :width :height]))
-                             :presentation? @present?})
-          link (str url (when opts (str "@" opts)))]
-      (when url
-        [section "Link to this board"
-         (when view
-           [option-switch @pos? @present? "Include board position"
-            #(reset! pos? %) :share-include-position])
-         [option-switch @present? @pos? "Open in presentation mode"
-          #(do (reset! present? %) (when % (reset! pos? false))) :share-presentation]
-         [row
-          [field {:type :text :read-only true :value link :aria-label "Board link" :data-wc :share-board-link
-                  :on-focus #(.select (.-target %))}]
-          [button/styled-button {:variant :flat :size :s :data-wc :share-copy-board-link
-                                 :on-click #(some-> js/navigator .-clipboard (.writeText link))}
-           "Copy"]]]))))
+(defn- anonymous-row
+  "Allow anonymous comments (and edits): what people without an account may
+  do. Original: DTf."
+  [item-id {:keys [access allow-visitor-updates can-change?]}]
+  [sub-row :avatar-outline-20 [:<> "Allow anonymous comments" (when (= "readwrite" access) " and edits")]
+   [export-views/switch {:checked? (boolean allow-visitor-updates) :disabled? (not can-change?)
+                         :label "Allow anonymous comments" :data-wc :share-allow-anonymous
+                         :on-change #(flow/dispatch ::state/set-public-access item-id {:allow-visitor-updates %})}]])
 
-(defn- share-label [{:keys [kind email team-name]}]
-  (case kind
-    "user" email
-    "team" (str "Team " team-name)
-    kind))
+(defn- permissions
+  "Original: gUf."
+  [item]
+  (let [item-id (:item-id item)
+        {:keys [access can-change?] :as public} (<sub ::state/public item-id)
+        links-allowed? (<sub ::state/links-allowed?)
+        on? (and links-allowed? (not= "disabled" access))]
+    [:<>
+     [permissions-header item public]
+     [:div {:data-wc :share-permissions
+            :class (css :background-color (v :bg-inset-elevated) :border-radius "4px" :margin-top "10px")}
+      [people-rows item-id]
+      (when public
+        [:<>
+         [divider]
+         [public-row item-id public links-allowed?]
+         (when (and on? can-change?) [password-row item-id public])
+         (when (and on? can-change? (#{"comment" "readwrite"} access)) [anonymous-row item-id public])])]]))
+
+;; ---------------------------------------------------------------------------
+;; Invite: a role and a name or email, with the workspace's members and teams
+;; that match. Original: fTf, aTf, ZSf (RSf, SSf, VSf, QSf, PSf).
+
+(def ^:private invite-roles
+  "Original: cTf."
+  [{:value "viewer" :label "viewer"} {:value "commenter" :label "commenter"} {:value "editor" :label "editor"}])
+
+(def ^:private word-separators #"[\s@.\-_+]+")
+
+(defn- candidates
+  "The workspace's members and teams matching `text` (each word starting a
+  word of their name or email), up to 20, then the email typed when it is
+  none of theirs. Those it is shared with already say so."
+  [text members teams shares]
+  (when-not (str/blank? text)
+    (let [q (str/lower-case (str/trim text))
+          words (remove empty? (str/split q word-separators))
+          match? (fn [& fields]
+                   (let [ws (mapcat #(remove empty? (str/split (str/lower-case (or % "")) word-separators)) fields)]
+                     (every? (fn [w] (some #(str/starts-with? % w) ws)) words)))
+          shared-emails (set (keep #(some-> (:email %) str/lower-case) shares))
+          shared-teams (set (keep #(when (= "team" (:kind %)) (str (:grantee-id %))) shares))
+          people (for [m members :when (match? (:name m) (:email m))]
+                   {:kind :person :email (:email m) :name (:name m) :user-id (:user-id m) :photo-url (:photo-url m)
+                    :already? (contains? shared-emails (some-> (:email m) str/lower-case))})
+          team-rows (for [t teams :when (match? (:name t))]
+                      {:kind :team :team-id (str (:team-id t)) :name (str (:name t) " team")
+                       :already? (contains? shared-teams (str (:team-id t)))})
+          found (take 20 (concat people team-rows))
+          email? (re-matches #"[^\s@]+@[^\s@]+\.[^\s@]+" q)]
+      (vec (if (and email? (not-any? #(= q (some-> (:email %) str/lower-case)) found))
+             (cons {:kind :email :email (str/trim text) :already? (contains? shared-emails q)} found)
+             found)))))
+
+(defn- candidate-row
+  "Original: QSf with RSf (or SSf for an email typed)."
+  [{:keys [kind name email already?] :as c} idx selected? on-pick on-hover]
+  [:div {:role :option :aria-selected selected? :data-wc :share-candidate
+         :class (cx (css :display :flex :align-items :center :padding-block "10px" :padding-inline "15px" :height "60px")
+                    (when (pos? idx) (css :border-top-color (v :border-subtle) :border-top-width "1px" :border-top-style :solid))
+                    (if already? (css :cursor :default) (css :cursor :pointer))
+                    (when selected? (css :background-color (v :bg-button-primary-alt))))
+         :on-mouse-over on-hover
+         :on-mouse-down #(.preventDefault %)
+         :on-click #(when-not already? (on-pick c))}
+   (if (= :team kind)
+     [:span {:class (css :width "30px" :height "30px" :background-color (v :bg-accent-gray-alt-elevated) :border-radius "100%"
+                         :display :flex :align-items :center :justify-content :center "us-a773fba5")}
+      [icon {:icon :people-outlined-20}]]
+     [avatar {:avatar {:user-id (:user-id c) :name (or name email) :photo-url (:photo-url c)} :size 30}])
+   [:div {:class (css :flex-grow 1 :margin-left "10px" :overflow :hidden)}
+    [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "16px" :font-weight 500 :line-height 1 "us-4dbaa50b")
+                      (if selected? (css :color (v :fg-on-color)) (css :color (v :fg-base)))
+                      (css :line-height "20px" :overflow :hidden :text-overflow :ellipsis :white-space :nowrap "us-dae0b73e us-7abbff65 us-bc32e561"))}
+     (or (not-empty name) email)]
+    (when (and email (not-empty name))
+      [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "14px" :font-weight 400 :line-height 1 "us-e5736bec")
+                        (if selected? (css :color (v :fg-on-color)) (css :color (v :fg-subtler)))
+                        (css :line-height "17px" :overflow :hidden :text-overflow :ellipsis :white-space :nowrap "us-dae0b73e us-7abbff65 us-bc32e561"))}
+       email])]
+   (if already?
+     [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "12px" :font-weight 400 :line-height 1.4 "us-b6b21f3f")
+                       (css :font-size "13px") (if selected? (css :color (v :fg-on-color)) (css :color (v :fg-subtler)))
+                       (css :line-height "24px" :flex-shrink 0 :margin-left "10px"))}
+      "Already shared"]
+     [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "12px" :font-weight 400 :line-height 1.4 "us-b6b21f3f")
+                       (css :font-size "13px" :height "24px" :width "60px" :line-height "24px" :text-align :center :border-radius "1px")
+                       (if selected?
+                         (css :border-color (v :gel-tint-base) :border-width "1px" :border-style :solid)
+                         (css :border-color (v :border-base) :border-width "1px" :border-style :solid))
+                       (if selected? (css :color (v :fg-on-color)) (css :color (v :fg-accent-blue)))
+                       (css :flex-shrink 0 :margin-left "10px"))}
+      "Invite"])])
+
+(def ^:private popover-class
+  "Original: USf."
+  (css :background-color (v :bg-menu) :border-color (v :border-base) :border-width "1px" :border-style :solid :color (v :fg-base)
+       :box-shadow (v :shadow-subtle) :border-radius "3px" :overflow-x :hidden :overflow-y :auto :width "380px"))
+
+(defn- invite-row [item-id]
+  (r/with-let [text (r/atom "") role (r/atom "editor") focused? (r/atom false) selected (r/atom 0) anchor (atom nil)]
+    (let [w (<sub :workspace.state.get/active-workspace-id)
+          members (vals (<sub :workspace.state.members/members w))
+          teams (vals (<sub :team.state.workspace-teams/active-workspace-teams))
+          shares (<sub ::state/shares item-id)
+          found (candidates @text members teams shares)
+          idx (min @selected (max 0 (dec (count found))))
+          pick! (fn [{:keys [kind email team-id already?]}]
+                  (when-not already?
+                    (if (= :team kind)
+                      (flow/dispatch ::state/share-with-team item-id team-id @role)
+                      (flow/dispatch ::state/share-with-person item-id email @role))
+                    (reset! text "")
+                    (reset! selected 0)))]
+      [:div {:class (css :display :flex :align-items :center :margin-top "20px" :position :relative)}
+       [:div {:class (css :flex-shrink 0 :line-height 1)} "Invite"]
+       [select/select {:value @role :options invite-roles :aria {:aria-label "Invite as" :data-wc :share-invite-role}
+                       :on-change #(reset! role %)
+                       :field-class (cx field-class (css :color (v :fg-base-elevated)))
+                       :class (css :margin-right "5px" :margin-left "10px" :line-height 1 :z-index 2)}]
+       [:div {:ref #(reset! anchor %) :class (css :flex-grow 1 :min-width 0 :margin-left "5px")}
+        [fancy-input {:placeholder "name or email" :variant :inset :size :m :data-wc "guest-lookup"
+                      :aria-label "Invite by name or email" :spell-check false :value @text
+                      :on-focus #(reset! focused? true) :on-blur #(reset! focused? false)
+                      :on-change #(do (reset! text (.. % -target -value)) (reset! selected 0))
+                      :on-key-down (fn [^js e]
+                                     (case (.-key e)
+                                       "Escape" (when-not (str/blank? @text) (.stopPropagation e) (reset! text ""))
+                                       "Enter" (do (.preventDefault e) (some-> (get found idx) pick!))
+                                       "ArrowUp" (do (.preventDefault e) (reset! selected (max 0 (dec idx))))
+                                       "ArrowDown" (do (.preventDefault e) (reset! selected (min (dec (count found)) (inc idx))))
+                                       nil))}]]
+       (when (and @focused? (not (str/blank? @text)))
+         [fixed-menu/fixed-menu {:el- anchor :align {:x-align :right :y-distance 10} :shrink-to-viewport? true}
+          (if (seq found)
+            (into [:div {:class popover-class :role :listbox :data-wc "candidates-popover" :on-mouse-down #(.preventDefault %)}]
+                  (for [[i c] (map-indexed vector found)]
+                    ^{:key (str (name (:kind c)) (or (:user-id c) (:team-id c) (:email c)))}
+                    [candidate-row c i (= i idx) pick! #(reset! selected i)]))
+            [:div {:class (cx popover-class (css :font-family "Dinsical,system-ui,sans-serif" :font-size "16px" :font-weight 400 :line-height 1 "us-36903da7")
+                              (css :padding "10px" :line-height "20px"))
+                   :data-wc "candidates-none"}
+             [:div "Sorry, there are no matching workspace members."]
+             [:div {:class (css :margin-top "10px")}
+              "You can also enter an email to invite someone who is not part of the workspace."]])])])))
+
+;; ---------------------------------------------------------------------------
+;; The people and teams it is shared with. Original: nTf with kTf.
+
+(def ^:private share-options
+  "Original: DWm."
+  [{:value "viewer" :label "can view"} {:value "commenter" :label "can comment"} {:value "editor" :label "can edit"}
+   {:value :divider} {:value :remove :label "Remove" :danger? true}])
+
+(defn- share-row [item-id idx {:keys [share-id kind email name team-name role grantee-id] :as s}]
+  (let [team? (= "team" kind)
+        title (if team? (str team-name " team") (or (not-empty name) email))]
+    [:div {:data-wc :share-row
+           :class (cx (css :display :flex :align-items :center :justify-content :space-between :height "60px" :padding-inline "15px")
+                      (when (pos? idx) (css :border-top-color (v :bg-menu-elevated) :border-top-width "1px" :border-top-style :solid)))}
+     [:div {:class (css :display :flex :min-width 0 :flex-grow 0 :flex-shrink 1 :flex-basis :auto :align-items :center)}
+      (if team?
+        [round-icon :people-outlined-20]
+        [avatar {:avatar {:user-id grantee-id :name title} :size 30}])
+      [:div {:class (css :margin-left "13px" :flex-grow 1 :overflow :hidden :cursor :auto :user-select :text)}
+       [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500 :line-height 1 "us-86e79ae0")
+                         (css :line-height "18px") (css :overflow :hidden :text-overflow :ellipsis :white-space :nowrap "us-dae0b73e us-7abbff65 us-bc32e561"))}
+        title]
+       (when (and (not team?) (not-empty name))
+         [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "12px" :font-weight 400 :line-height 1.4 "us-b6b21f3f")
+                           (css :font-size "13px" :line-height "16px" :opacity ".8")
+                           (css :overflow :hidden :text-overflow :ellipsis :white-space :nowrap "us-dae0b73e us-7abbff65 us-bc32e561"))}
+          email])]]
+     [select/select {:value role :options share-options :field-class field-class
+                     :aria {:aria-label (str title "'s access") :data-wc :share-role}
+                     :class (css :margin-top "3px" :margin-left "10px" :flex-shrink 0)
+                     :on-change #(if (= :remove %)
+                                   (flow/dispatch ::state/unshare item-id share-id)
+                                   (flow/dispatch ::state/change-share item-id s %))}]]))
 
 (defn- shares-list [item-id]
   (let [shares (<sub ::state/shares item-id)]
     (when (seq shares)
-      [section "Shared with"
-       (into [:ul {:style {:list-style :none :margin 0 :padding 0}}]
-             (for [{:keys [share-id role] :as s} shares]
-               ^{:key share-id}
-               [:li {:data-wc :share-row
-                     :style {:display :flex :gap "8px" :align-items :center :padding "6px 0"
-                             :border-bottom "1px solid var(--us-border-subtle-elevated-93bac843)"}}
-                [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}} (share-label s)]
-                [:span {:style {:opacity 0.7}} (case role "editor" "Can edit" "commenter" "Can comment" "Can view")]
-                [button/styled-button {:variant :flat :size :s :data-wc :share-remove
-                                       :on-click #(flow/dispatch ::state/unshare item-id share-id)}
-                 "Remove"]]))])))
+      (into [:div {:data-wc :share-list
+                   :class (css :border-radius "3px" :background-color (v :bg-inset-elevated) :margin-top "20px")}]
+            (for [[i s] (map-indexed vector shares)]
+              ^{:key (:share-id s)} [share-row item-id i s])))))
+
+;; ---------------------------------------------------------------------------
+;; Access requests. Original: $Tf with YTf.
 
 (defn- access-requests [item-id]
   (let [requests (<sub ::state/access-requests item-id)]
     (when (seq requests)
-      [section "Requests for access"
-       (into [:ul {:style {:list-style :none :margin 0 :padding 0} :data-wc :access-requests}]
-             (for [{:keys [request-id name email message]} requests]
+      [:div {:class (css :margin-top "21px")}
+       [:div {:class (css :text-transform :uppercase :letter-spacing "1.2px" :font-family "Dinsical,system-ui,sans-serif"
+                          :font-size "15px" :font-weight 700 :line-height 1.2 "us-d0054f8c")}
+        "Access requests"]
+       (into [:div {:data-wc :access-requests
+                    :class (css :border-radius "3px" :background-color (v :bg-inset-elevated) :margin-top "12px")}]
+             (for [[i {:keys [request-id name email message]}] (map-indexed vector requests)]
                ^{:key request-id}
-               [:li {:style {:display :flex :gap "8px" :align-items :center :padding "6px 0"
-                             :border-bottom "1px solid var(--us-border-subtle-elevated-93bac843)"}}
-                [:span {:style {:flex 1 :overflow :hidden :text-overflow :ellipsis}}
-                 (or (not-empty name) email) (when (seq message) [:span {:style {:opacity 0.7}} (str ": " message)])]
-                [button/styled-button {:variant :secondary :size :s :aria {:label (str "Allow " email " to view")}
-                                       :on-click #(flow/dispatch ::state/resolve-access-request item-id request-id true "viewer")}
-                 "Can view"]
-                [button/styled-button {:variant :secondary :size :s :aria {:label (str "Allow " email " to edit")}
-                                       :on-click #(flow/dispatch ::state/resolve-access-request item-id request-id true "editor")}
-                 "Can edit"]
-                [button/styled-button {:variant :flat :size :s :aria {:label (str "Deny " email)}
-                                       :on-click #(flow/dispatch ::state/resolve-access-request item-id request-id false nil)}
-                 "Deny"]]))])))
+               [:div {:style {:min-height "60px"}
+                      :class (cx (css :display :flex :align-items :center :padding-inline "15px" :justify-content :space-between)
+                                 (when (pos? i) (css :border-top-color (v :bg-menu-elevated) :border-top-width "1px" :border-top-style :solid)))}
+                [:div {:class (css :display :flex :min-width 0 :flex-grow 0 :flex-shrink 1 :flex-basis :auto :align-items :center)}
+                 [avatar {:avatar {:name (or (not-empty name) email)} :size 30}]
+                 [:div {:class (css :margin-left "13px" :flex-grow 1 :overflow :hidden :cursor :auto :user-select :text)}
+                  [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "15px" :font-weight 500 :line-height 1 "us-86e79ae0")
+                                    (css :line-height "18px"))}
+                   (str (or (not-empty name) email) " wants access")]
+                  (when (seq message)
+                    [:div {:class (cx (css :font-family "Dinsical,system-ui,sans-serif" :font-size "12px" :font-weight 400 :line-height 1.4 "us-b6b21f3f")
+                                      (css :font-size "13px" :line-height "16px" :opacity ".8"))}
+                     message])]]
+                [:div {:class (css :display :flex :align-items :center :gap "4px")}
+                 [button/styled-button {:variant :secondary :size :s :aria {:label (str "Allow " email " to view")}
+                                        :on-click #(flow/dispatch ::state/resolve-access-request item-id request-id true "viewer")}
+                  "Can view"]
+                 [button/styled-button {:variant :secondary :size :s :aria {:label (str "Allow " email " to edit")}
+                                        :on-click #(flow/dispatch ::state/resolve-access-request item-id request-id true "editor")}
+                  "Can edit"]
+                 [button/styled-button {:variant :flat :size :s :aria {:label (str "Deny " email)}
+                                        :on-click #(flow/dispatch ::state/resolve-access-request item-id request-id false nil)}
+                  "Deny"]]]))])))
+
+;; ---------------------------------------------------------------------------
+;; The menu
+
+(defn- share-tab
+  "Original: lUf (eUf, the link options, hUf)."
+  [item]
+  (let [item-id (:item-id item)
+        url (share-url item-id)
+        copy-link #(copy! (share-url item-id))]
+    [:div {:class (css :display :flex :flex-direction :column)}
+     [copy-link-button url]
+     (when (embed/embeddable? item) [link-options item-id copy-link])
+     [divider (css :margin-top "20px")]
+     [permissions item]
+     [invite-row item-id]
+     [shares-list item-id]
+     [access-requests item-id]]))
 
 (defn- share-dialog
   "The share menu on its Share or Embed tab: the same card and tabs as its
@@ -245,19 +658,11 @@
      [export-views/menu-card {:role :dialog :data-wc :share-dialog
                               :aria-label (str "Share " (if item (model/item-label item) "this"))}
       [export-views/tab-bar {:active tab :item-id item-id :share? true :embed? embed?}]
-      [:div {:class (css :display :flex :flex-direction :column :padding "20px" :gap "16px")}
-       (if (= :embed tab)
-         [embed/embed-tab item-id]
-         [:<>
-          [person-form item-id]
-          [team-form item-id]
-          [public-form item-id]
-          (when embed? [board-link item-id])])
-       (when error [:div {:role :alert :data-wc :share-error :class (css :color (v :fg-accent-danger))} error])
-       (when-not (= :embed tab)
-         [:<>
-          [access-requests item-id]
-          [shares-list item-id]])]]]))
+      [:div {:class (css :display :flex :flex-direction :column :padding "20px")}
+       (cond
+         (= :embed tab) [embed/embed-tab item-id]
+         item [share-tab item])
+       (when error [:div {:role :alert :data-wc :share-error :class (css :color (v :fg-accent-danger) :margin-top "10px")} error])]]]))
 
 (defmethod root-views/modal-view* state/modal-id [_ args] [share-dialog args])
 

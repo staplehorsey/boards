@@ -3,7 +3,7 @@
 // "Shared with you" tree; links and the Share dialog make shares too.
 //
 //   BOARDS_URL=http://localhost:8297 node tests/server/sharing.mjs
-import {BASE, api, assert, editing, email, login, objects, run, step, tool, waitFor, choose} from './lib.mjs';
+import {BASE, api, assert, editing, email, login, objects, run, step, tool, waitFor, choose, chosen} from './lib.mjs';
 
 const account = page => page.evaluate(() => window.__boards.account());
 const addSticky = async (token, boardId, text) => {
@@ -57,18 +57,26 @@ await run('sharing', async browser => {
     await page.getByRole('button', {name: 'Close sidebar', exact: true}).click().catch(() => {});
     await page.locator('[data-wc="share-button"]').click();
     await page.locator('[data-wc="share-dialog"]').waitFor();
-    await page.locator('[data-wc="share-email"]').fill(email('Carol'));
-    await page.locator('[data-wc="share-add-person"]').click();
+    // Invite: the role, then a name or email; Enter shares with the one suggested.
+    await choose(page.locator('[data-wc="share-invite-role"]'), 'commenter');
+    await page.locator('[data-wc="guest-lookup"]').fill(email('Carol'));
+    await page.locator('[data-wc="candidates-popover"] [data-wc="share-candidate"]', {hasText: email('Carol')}).waitFor();
+    await page.locator('[data-wc="guest-lookup"]').press('Enter');
     await waitFor(async () => (await page.locator('[data-wc="share-row"]').count()) === 2, {message: 'two shares'});
-    // Anyone with a link: the board's own address opens for anyone.
+    const carol = page.locator('[data-wc="share-row"]').filter({hasText: email('Carol')});
+    assert.equal(await chosen(carol.locator('[data-wc="share-role"]')), 'commenter');
+    // Her role changes in place.
+    await choose(carol.locator('[data-wc="share-role"]'), 'editor');
+    await waitFor(async () => (await api(page, 'items.list-shares', {'item-id': boardId})).some(s => s.email === email('Carol') && s.role === 'editor'),
+      {message: 'Carol an editor'});
+    // Anyone with a link: the board's one address (Copy link's) opens for anyone.
     await choose(page.locator('[data-wc="share-public-access"]'), 'view');
     await waitFor(async () => (await api(page, 'items.get-public-access', {'item-id': boardId})).access === 'view', {message: 'public access on'});
-    const link = await page.locator('[data-wc="share-link"]').inputValue();
-    assert.ok(link.endsWith(new URL(await page.locator('[data-wc="share-board-link"]').inputValue()).pathname), link);
+    const link = await page.locator('[data-wc="share-copy-link"]').getAttribute('data-link');
     const shares = await api(page, 'items.list-shares', {'item-id': boardId});
     assert.deepEqual(shares.map(s => s.kind).sort(), ['user', 'user']);
-    await page.locator('[data-wc="share-row"]').filter({hasText: email('Carol')}).locator('[data-wc="share-remove"]').click();
-    await waitFor(async () => (await page.locator('[data-wc="share-row"]').count()) === 2, {message: 'back to two'});
+    await choose(carol.locator('[data-wc="share-role"]'), 'remove');
+    await waitFor(async () => (await page.locator('[data-wc="share-row"]').count()) === 1, {message: 'back to one'});
 
     // Opening its address makes the board the opener's: Dave gets it as a guest.
     const dave = await login(browser, 'Dave', new URL(link).pathname);

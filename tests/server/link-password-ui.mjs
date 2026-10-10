@@ -17,13 +17,16 @@ await run('link passwords and access requests UI', async browser => {
     await page.locator('[data-wc="share-button"]').click();
     await dialog(page).waitFor();
     await choose(dialog(page).locator('[data-wc="share-public-access"]'), 'view');
+    // Require password, under Anyone with a link (the original's ATf).
+    await dialog(page).locator('[data-wc="share-require-password"]').click();
     // Short passwords are refused before they are sent.
     await dialog(page).locator('[data-wc="share-link-password"]').fill('short');
     assert.ok(await dialog(page).locator('[data-wc="share-save-password"]').isDisabled());
     await dialog(page).locator('[data-wc="share-link-password"]').fill('open-sesame');
     await dialog(page).locator('[data-wc="share-save-password"]').click();
     await dialog(page).locator('[data-wc="share-has-password"]').waitFor();
-    link = await dialog(page).locator('[data-wc="share-link"]').inputValue();
+    assert.equal(await dialog(page).locator('[data-wc="share-require-password"]').getAttribute('aria-checked'), 'true');
+    link = await dialog(page).locator('[data-wc="share-copy-link"]').getAttribute('data-link');
     assert.ok(!link.includes('/share/') && !link.includes('open-sesame'), link);
     assert.equal((await api(page, 'items.get-public-access', {'item-id': boardId}))['password?'], true);
     await page.keyboard.press('Escape');
