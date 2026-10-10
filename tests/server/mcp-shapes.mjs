@@ -9,6 +9,13 @@ import {BASE, api, assert, login, objects, run, step, waitFor} from './lib.mjs';
 import {drag, drawWith, tool} from '../../parity/lib/ui.mjs';
 import {shapeDiff} from './shape.mjs';
 
+// MCP's structuredContent is an object: a list tool's list is under one key (server mcp.rs, structured).
+const listOf = (name, sc) => {
+  assert.ok(sc && typeof sc === 'object' && !Array.isArray(sc), `${name}: structuredContent is an object`);
+  // The key the server puts a list under: list_items → items, search → results.
+  const key = name.startsWith('list_') ? name.slice(5) : 'results';
+  return Object.keys(sc).length === 1 && Array.isArray(sc[key]) ? sc[key] : sc;
+};
 await run('mcp shapes', async browser => {
   // One signed-in person, a token for MCP, and helpers, per group of objects
   // (each group gets a fresh board, so objects don't land on each other).
@@ -21,7 +28,7 @@ await run('mcp shapes', async browser => {
         body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name: tool_, arguments: args}})});
       const r = (await res.json()).result;
       assert.ok(!r.isError, `${tool_}: ${r.content?.[0]?.text}`);
-      return r.structuredContent;
+      return listOf(tool_, r.structuredContent);
     };
     const settle = () => page.waitForTimeout(500);
     const count = async () => (await objects(page)).filter(o => !o.deleted).length;

@@ -149,7 +149,7 @@
         (-> db
             (set-read [id] true)
             (assoc-in [::root :selected-id] id)
-            (flow/dispatch-next open-item-event target)
+            (flow/dispatch-next open-item-event target {:in-inbox? true})
             (cond-> thread-id
               (flow/dispatch-next :board.comment.state/focus-thread thread-id)))))))
 

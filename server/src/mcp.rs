@@ -87,8 +87,11 @@ pub async fn handle(State(st): State<AppState>, user: Option<CurrentUser>, Json(
             let name = req["params"]["name"].as_str().unwrap_or_default().to_string();
             let args = req["params"]["arguments"].clone();
             Ok(match call_tool(&st, &user, &name, &args).await {
-                Ok(v) => json!({ "content": [{ "type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default() }],
-                                 "structuredContent": v }),
+                Ok(v) => {
+                    let v = structured(&name, v);
+                    json!({ "content": [{ "type": "text", "text": serde_json::to_string_pretty(&v).unwrap_or_default() }],
+                            "structuredContent": v })
+                }
                 Err(e) => json!({ "content": [{ "type": "text", "text": e.to_string() }], "isError": true }),
             })
         }
@@ -135,6 +138,20 @@ pub(crate) async fn item_for(st: &AppState, user: &CurrentUser, id: Uuid, min: R
         return Err(ApiError::NotFound("item".into()));
     }
     Ok(item)
+}
+
+/// A tool's result as MCP's `structuredContent`, which must be a JSON object: a list is put under a
+/// name for what it lists (`list_workspaces` → `{"workspaces": [...]}`, `search` → `{"results": [...]}`)
+/// and any other value under `result`. The text content carries the same object.
+fn structured(tool: &str, v: Value) -> Value {
+    match v {
+        Value::Object(_) => v,
+        Value::Array(_) => {
+            let key = tool.strip_prefix("list_").filter(|k| !k.is_empty()).unwrap_or("results");
+            json!({ key: v })
+        }
+        other => json!({ "result": other }),
+    }
 }
 
 pub(crate) async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> ApiResult<Value> {
@@ -316,4 +333,20 @@ pub async fn token_call(st: &AppState, user: &CurrentUser, action: &str, p: &Val
         }
         other => return Err(ApiError::UnknownAction(other.to_string())),
     })
+}
+
+#[cfg(test)]
+mod structured_tests {
+    use super::structured;
+    use serde_json::json;
+
+    #[test]
+    fn structured_content_is_always_an_object() {
+        assert_eq!(structured("list_workspaces", json!([{"id": 1}])), json!({"workspaces": [{"id": 1}]}));
+        assert_eq!(structured("list_items", json!([])), json!({"items": []}));
+        assert_eq!(structured("search", json!([1])), json!({"results": [1]}));
+        assert_eq!(structured("get_board", json!({"id": 2})), json!({"id": 2}));
+        assert_eq!(structured("delete_objects", json!(true)), json!({"result": true}));
+        assert_eq!(structured("ping", json!(null)), json!({"result": null}));
+    }
 }

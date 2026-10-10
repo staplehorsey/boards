@@ -109,7 +109,7 @@ await run('team sections', async () => {
       return (await res.json()).result;
     };
     // Alice (a member) sees the board through MCP; Bob (not in the team) does not.
-    const listed = r => (r.structuredContent ?? []).map(i => i.id);
+    const listed = r => (r.structuredContent?.items ?? r.structuredContent?.results ?? []).map(i => i.id);
     assert.ok(listed(await mcp(alice, 'list_items', {workspace_id: w})).includes(board));
     assert.ok(!listed(await mcp(bob, 'list_items', {workspace_id: w})).includes(board));
     assert.ok(!listed(await mcp(bob, 'list_items', {workspace_id: w, parent_id: secretSection})).length);
