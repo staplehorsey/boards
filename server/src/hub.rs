@@ -362,10 +362,19 @@ const PRESENCE_TICK: Duration = Duration::from_millis(50);
 /// next presence starts it again).
 const IDLE_TICKS: u32 = 200;
 /// In a room with at most this many listening, presence goes out as it comes
-/// rather than every tick: a tick holds each pointer move back by up to 50 ms
-/// (25 on average) and makes the time between moves heard uneven, which the
-/// clients' playback (board.multiplayer.smooth) must buffer for. Each client
-/// sends at most 20 a second, so a small room's frames stay few.
+/// rather than every tick. The trade-off:
+/// - latency and smoothness: a tick holds each pointer move back by up to
+///   50 ms (25 on average) and makes the time between moves heard uneven; the
+///   clients play presence back a little in the past (board.multiplayer.smooth)
+///   by at least the time between messages plus how late they come, so as it
+///   comes they draw others 50–100 ms sooner. Clients send up to 60 a second
+///   with 5 others or fewer, 30 with 15 (items.realtime.state/interval-ms).
+/// - cost: frames go out per message instead of per tick: with n listening, each
+///   sending m a second, n·m frames a second to each (16 people moving at 30 a
+///   second: ~480 small frames a second each, ~25 KB/s), against at most 20
+///   gathered ones. That is fine for a handful of people and not for a crowd,
+///   where the tick (and fewer messages from each client) keeps the fan-out
+///   bounded: the load test's rooms (50 editors, thousands watching) tick.
 const SMALL_ROOM: usize = 16;
 
 /// Every how many ticks those who only watch hear presence, with `viewers`
