@@ -505,6 +505,14 @@
                     (.closest "[data-block-id]")
                     .getBoundingClientRect)))))))
 
+(defn- focus-block-rect
+  "The client rect of the block the selection's focus is in."
+  [^js content]
+  (let [sel (js/window.getSelection)
+        n (some-> sel .-focusNode)]
+    (when (and n (.contains content n))
+      (some-> (if (= 3 (.-nodeType n)) (.-parentElement n) n) (.closest "[data-block-id]") .getBoundingClientRect))))
+
 (defn- line-target
   "Where moving one visual line `direction` (:up :down), or to the start
   or end of the line (:line-start :line-end), takes the caret: the position
@@ -519,8 +527,10 @@
           [x y] (case direction
                   :up [x0 (- (.-top r) 2)]
                   :down [x0 (+ (.-bottom r) 2)]
-                  :line-start [(+ (.-left b) 1) mid]
-                  :line-end [(- (.-right b) 1) mid])]
+                  ;; (The edges of the focus's block, inside the text: those of the editor can be
+                  ;; under something else, the sidebar's edge.)
+                  :line-start [(+ (.-left (or (focus-block-rect content) b)) 1) mid]
+                  :line-end [(- (.-right (or (focus-block-rect content) b)) 1) mid])]
       (when (and (#{:up :down} direction) (nil? @goal-x)) (reset! goal-x x0))
       (let [at (fn [y] (when-let [cr (some-> js/document .-caretRangeFromPoint (.call js/document x y))]
                          (when-let [pos (dom-position content (.-startContainer cr) (.-startOffset cr))]
@@ -592,7 +602,7 @@
                            ;; Past the first or last line: the ends of the text.
                            (= :up direction) [(first ids) 0]
                            (= :down direction) (input/end-position o))))
-              own? (and selection (or plain-line? (move/own-move? o direction unit anchor focus)))]
+              own? (and selection (or (and plain-line? target) (move/own-move? o direction unit anchor focus)))]
           (if own?
             (do (.preventDefault e)
                 (flow/dispatch-sync :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit
@@ -1910,11 +1920,16 @@
                                (when-not elsewhere? (set-cursor! (fn [old] (if (= old c) old c))))
                                c)
              observer (js/MutationObserver.
-                       (fn [_]
+                       (fn [^js records]
                          (let [content (.-current content-ref)
                                target (or (.-current placed-ref) @good)
-                               sel (js/window.getSelection)]
+                               sel (js/window.getSelection)
+                               ;; (Only the text drawn again takes the selection off: a block's style or
+                               ;; class changing, a hover, does not, and the selection may have just
+                               ;; been moved by a key before its event says so.)
+                               redrawn? (some #(not= "attributes" (.-type ^js %)) (array-seq records))]
                            (cond
+                             (not redrawn?) nil
                              (and content target (not @(.-current pending-caret))
                                   (reset-to-start? (dom-selection content) target))
                              (place-caret! content target)
