@@ -10,6 +10,13 @@ import {BASE, api, assert, email, login, objects, run, step, waitFor} from './li
 
 fs.mkdirSync('target/server-tests', {recursive: true});
 
+// MCP's structuredContent is an object: a list tool's list is under one key (server mcp.rs, structured).
+const listOf = (name, sc) => {
+  assert.ok(sc && typeof sc === 'object' && !Array.isArray(sc), `${name}: structuredContent is an object`);
+  // The key the server puts a list under: list_items → items, search → results.
+  const key = name.startsWith('list_') ? name.slice(5) : 'results';
+  return Object.keys(sc).length === 1 && Array.isArray(sc[key]) ? sc[key] : sc;
+};
 await run('mcp', async browser => {
   const alice = await login(browser, 'Alice');
   const {page} = alice;
@@ -28,7 +35,7 @@ await run('mcp', async browser => {
   const tool = async (name, args) => {
     const r = await raw(name, args);
     assert.ok(!r.isError, `${name}: ${r.content?.[0]?.text}`);
-    return r.structuredContent;
+    return listOf(name, r.structuredContent);
   };
   const fails = async (name, args, pattern) => {
     const r = await raw(name, args);
@@ -55,6 +62,14 @@ await run('mcp', async browser => {
       'save_as_template', 'create_from_template', 'share_item', 'list_shares', 'unshare_item', 'export', 'import', 'copy_item']) {
       assert.ok(names.includes(n), `tool ${n}`);
     }
+  });
+
+  await step('every result is an object, as MCP requires: a list is under its name', async () => {
+    const r = await raw('list_workspaces', {});
+    assert.ok(!r.isError, r.content?.[0]?.text);
+    assert.ok(!Array.isArray(r.structuredContent) && Array.isArray(r.structuredContent.workspaces), JSON.stringify(r.structuredContent));
+    assert.ok(JSON.stringify(r.structuredContent.workspaces).includes(workspaceId), 'the workspace is listed');
+    assert.deepEqual(JSON.parse(r.content[0].text), r.structuredContent, 'the text carries the same object');
   });
 
   await step('one of everything, in one call', async () => {
