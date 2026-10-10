@@ -151,12 +151,13 @@ try {
     await newDoc(alice, bob, 'Hello world');
     await caretAt(bob.page, 5); // after "Hello"
     await caretAt(alice.page, 0);
-    await alice.page.keyboard.type('>>> ', {delay: 40});
-    await waitFor(async () => (await text(bob.page)).startsWith('>>> Hello'), {message: 'Bob has the remote text'});
+    // (Not "> " or ">>> ": at a block's start that is the markdown shortcut of a quote.)
+    await alice.page.keyboard.type('::: ', {delay: 40});
+    await waitFor(async () => (await text(bob.page)).startsWith('::: Hello'), {message: 'Bob has the remote text'});
     await settle(500);
     await bob.page.keyboard.type('X');
     await settle(1500);
-    assert.equal(await text(bob.page), '>>> HelloX world', `Bob typed where his caret was; Bob's caret is at ${await ownCaret(bob.page)} (expected 9); ${await all(alice, bob)}`);
+    assert.equal(await text(bob.page), '::: HelloX world', `Bob typed where his caret was; Bob's caret is at ${await ownCaret(bob.page)} (expected 9); ${await all(alice, bob)}`);
   });
 
   await check('a bold mark survives typing inside it and around it', async () => {
@@ -204,7 +205,7 @@ try {
     await caretAt(alice.page, 5);
     await settle(1200);
     const first = await othersCaret(bob.page);
-    assert.equal(first, 5, 'setup: Bob sees Alice\'s caret after "Hello"');
+    assert.equal(first, 5, `setup: Bob sees Alice's caret after "Hello" (at ${first})`);
     await caretAt(bob.page, 0);
     await bob.page.keyboard.type('>>>>', {delay: 40});
     await settle(2500);

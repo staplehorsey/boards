@@ -132,13 +132,12 @@
           ;; typed after the doc was opened again, or the caret was moved, is typed
           ;; where the DOM's selection was.
           bid (or (some #(when (= "/" (text-of %)) %) [(caret-block db) (selection-block editor-id)])
-                  (caret-block db))
-          text (text-of bid)]
+                  (caret-block db))]
       (cond
         (and open (= bid (:block-id open)) (some? (query-of db open)))
         (update-in db [::open :selected] #(min (or % 0) (max 0 (dec (count (matches (query-of db open)))))))
-        (and (= "/" text) (= :p (get-in o [:data :content bid :tag])))
-        (assoc db ::open {:editor-id editor-id :block-id bid :selected 0})
+        ;; (A slash typed in an empty paragraph opens the block menu instead, editor.block-menu.state/open-slash:
+        ;; a slash in the text, left by closing that menu, is text.)
         open (dissoc db ::open)
         :else db))))
 

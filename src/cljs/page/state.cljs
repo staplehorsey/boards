@@ -115,7 +115,11 @@
         content (cond-> content
                   (and first-block (not= :title (:tag first-block))) (assoc-in [first-id :tag] :title))
         [last-id last-block] (peek blocks)
-        content (if (and last-block (not= last-id first-id) (or (seq (layout/block-text last-block)) (= :embed (:tag last-block))))
+        ;; (The doc ends with a plain empty paragraph: after the title alone too.)
+        tail? (fn [[id block]]
+                (and (not= id first-id) (= :p (:tag block :p)) (empty? (layout/block-text block))
+                     (zero? (:indent block 0)) (zero? (:quote-level block 0)) (zero? (:callout-level block 0))))
+        content (if (and last-block (not (tail? [last-id last-block])))
                   (assoc content (random-uuid) {:tag :p :idx (str-index/key-between (:idx last-block) nil) :content []})
                   content)]
     (-> item

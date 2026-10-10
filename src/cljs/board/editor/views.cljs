@@ -53,6 +53,7 @@
             [editor.link.bubble.state :as link-bubble-state]
             [editor.multiplayer.views :as doc-presence]
             [editor.link.bubble.views :as link-bubble-views]
+            [editor.block-menu.state]
             [editor.block-menu.views :as block-menu-views]
             [editor.reorder.views :as reorder-views]
             [editor.slash.views :as slash-views]
@@ -96,7 +97,6 @@
 (def ^:private metrics-classes
   "Original: the block type classes measured by the metrics list (main.js:228500)."
   (into {} (for [k [:ul :ol :checklist :h1 :h2 :h3 :code-block :quote-block :callout :togglelist]] [k (str (gensym (name k)))])))
-
 (defonce ^{:doc "The doc page's selection bar (editor.selection.plugin.contextbar.formatting.views/bar),
   which registers itself: its controls are in the context bar's namespaces,
   which need this one."}
@@ -399,7 +399,19 @@
     (reset! typed-at nil)
     (when (and sel (not composing?))
       (case input-type
-        "insertText" (insert! (.-data e))
+        "insertText" (let [o (when (and (:page? vk) (not (:text-options vk)) (= "/" (.-data e)) (= anchor focus))
+                               (edited vk object-id))
+                           block (get-in o [:data :content (first anchor)])]
+                       (if (and block (= :p (:tag block :p)) (empty? (layout/block-text block)))
+                         ;; A slash in an empty paragraph of a doc opens the block menu, which takes the
+                         ;; keyboard. Original: the insert-block (slash) plugin.
+                         (do (flow/dispatch-sync :editor.block-menu.state/open-slash object-id (first anchor))
+                             (reset! pending-caret nil)
+                             ;; The menu is drawn and takes the keyboard now: what is typed right after
+                             ;; the slash goes to its search line.
+                             (react-dom/flushSync r/flush)
+                             (some-> (js/document.querySelector "[data-wc=block-menu-search]") .focus))
+                         (insert! (.-data e))))
         ;; Shift-enter: a soft return inside the block, where the text has them.
         "insertLineBreak" (if (editor/soft-returns? (get-in (edited vk object-id) [:data :object-type]))
                             (insert! "\n")
@@ -493,11 +505,20 @@
                     (.closest "[data-block-id]")
                     .getBoundingClientRect)))))))
 
+(defn- focus-block-rect
+  "The client rect of the block the selection's focus is in."
+  [^js content]
+  (let [sel (js/window.getSelection)
+        n (some-> sel .-focusNode)]
+    (when (and n (.contains content n))
+      (some-> (if (= 3 (.-nodeType n)) (.-parentElement n) n) (.closest "[data-block-id]") .getBoundingClientRect))))
+
 (defn- line-target
   "Where moving one visual line `direction` (:up :down), or to the start
   or end of the line (:line-start :line-end), takes the caret: the position
   at that point of the text, found from the rect of the caret. Nil when
-  that is outside the text (the first and last lines move to its ends)."
+  that is outside the text (the first and last lines move to its ends);
+  :offscreen when the next line is out of the window."
   [^js content direction]
   (when-let [r (focus-rect content)]
     (let [b (.getBoundingClientRect content)
@@ -506,11 +527,46 @@
           [x y] (case direction
                   :up [x0 (- (.-top r) 2)]
                   :down [x0 (+ (.-bottom r) 2)]
-                  :line-start [(+ (.-left b) 1) mid]
-                  :line-end [(- (.-right b) 1) mid])]
+                  ;; (The edges of the focus's block, inside the text: those of the editor can be
+                  ;; under something else, the sidebar's edge.)
+                  :line-start [(+ (.-left (or (focus-block-rect content) b)) 1) mid]
+                  :line-end [(- (.-right (or (focus-block-rect content) b)) 1) mid])]
       (when (and (#{:up :down} direction) (nil? @goal-x)) (reset! goal-x x0))
-      (when-let [cr (some-> js/document .-caretRangeFromPoint (.call js/document x y))]
-        (dom-position content (.-startContainer cr) (.-startOffset cr))))))
+      (let [at (fn [y] (when-let [cr (some-> js/document .-caretRangeFromPoint (.call js/document x y))]
+                         (when-let [pos (dom-position content (.-startContainer cr) (.-startOffset cr))]
+                           [pos (.-startContainer cr) (.-startOffset cr)])))]
+        (if (#{:up :down} direction)
+          ;; The point just above or below the line can be in the space between two blocks:
+          ;; the next line is the first one further on whose caret is on another line.
+          (let [up? (= :up direction)
+                step (if up? -4 4)
+                ;; The middle of the line the caret at (node, offset) is on, when it isn't the caret's line.
+                other-line (fn [^js node offset]
+                             (let [range (js/document.createRange)]
+                               (.setStart range node offset)
+                               (.collapse range true)
+                               (let [rects (.getClientRects range)
+                                     pr (if (pos? (.-length rects)) (aget rects 0) (.getBoundingClientRect range))
+                                     pr (if (pos? (.-height pr))
+                                          pr
+                                          (or (some-> (if (= 3 (.-nodeType node)) (.-parentElement node) node)
+                                                      (.closest "[data-block-id]") .getBoundingClientRect)
+                                              pr))
+                                     pmid (+ (.-top pr) (/ (.-height pr) 2))]
+                                 (when (if up? (< pmid (.-top r)) (> pmid (.-bottom r))) pmid))))]
+            (loop [y y]
+              (cond
+                (not (if up? (>= y (.-top b)) (<= y (.-bottom b)))) nil
+                ;; (Points out of the window have no caret position.)
+                (not (if up? (>= y 0) (<= y js/window.innerHeight))) :offscreen
+                :else (let [[pos node offset] (at y)
+                            mid (when pos (other-line node offset))]
+                        (if mid
+                          ;; (A point above or below a line's text is at its start: the line is
+                          ;; asked again at its middle.)
+                          (or (first (at mid)) pos)
+                          (recur (+ y step)))))))
+          (first (at y)))))))
 
 (defn- on-key-down [vk object content-ref pending-caret open-link! ^js e]
   (let [key (.-key e)
@@ -533,13 +589,20 @@
                          :else :character)
               plain-line? (and line? selection (not (.-metaKey e)) (not (.-ctrlKey e)) (not (.-altKey e)))
               target (when plain-line?
-                       (or (line-target (.-current content-ref) direction)
+                       (let [t (line-target (.-current content-ref) direction)
+                             ids (map first (input/sorted-blocks o))]
+                         (cond
+                           ;; The next line is out of the window: the block before or after.
+                           (= :offscreen t)
+                           (let [[before after] (split-with #(not= % block-id) ids)]
+                             (if (= :up direction)
+                               (if-let [id (last before)] [id (count (nodes/text (input/block-content o id)))] [(first ids) 0])
+                               (if-let [id (second after)] [id 0] (input/end-position o))))
+                           t t
                            ;; Past the first or last line: the ends of the text.
-                           (case direction
-                             :up [(ffirst (input/sorted-blocks o)) 0]
-                             :down (input/end-position o)
-                             nil)))
-              own? (and selection (or plain-line? (move/own-move? o direction unit anchor focus)))]
+                           (= :up direction) [(first ids) 0]
+                           (= :down direction) (input/end-position o))))
+              own? (and selection (or (and plain-line? target) (move/own-move? o direction unit anchor focus)))]
           (if own?
             (do (.preventDefault e)
                 (flow/dispatch-sync :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit
@@ -572,6 +635,10 @@
                          :note (if down? :board.plan.note.editor.state.text-options/scale-down :board.plan.note.editor.state.text-options/scale-up)
                          :task (if down? :task.state.text-options.full-screen/scale-down :task.state.text-options.full-screen/scale-up)
                          (if down? :page.text-options.state/scale-down :page.text-options.state/scale-up)))))
+    ;; Mod-K opens the command menu, from a doc's text too.
+    (when (and (:page? vk) mod? (not (.-shiftKey e)) (not (.-altKey e)) (= "k" (.toLowerCase key)))
+      (.preventDefault e)
+      (flow/dispatch (keyword "command.state" "open-cmd-menu")))
     (when (and (:page? vk) mod? (.-shiftKey e) (= "m" (.toLowerCase key)))
       (.preventDefault e)
       (when-let [[anchor focus] (sel)]
@@ -612,7 +679,7 @@
              [k [tag (str (gensym (name k)))]])))
 
 (def ^:private group-classes
-  (into {} (for [k [:ul :ol :checklist]] [k (str (gensym (str (name k) "-group")))])))
+  (into {} (for [k [:ul :ol :checklist :togglelist]] [k (str (gensym (str (name k) "-group")))])))
 (def ^:private counter-class (str (gensym "counter")))
 (def ^:private ind-class (str (gensym "ind")))
 (def ^:private checkbox-inner-class (str (gensym "inner")))
@@ -754,16 +821,32 @@
 (defn- checkbox
   "A checklist item's box. Original: the fancy checkbox of the checklist
   plugin."
-  [font-size]
-  (let [{:keys [checkmark check-border check-radius spacing lh]} (layout/size-metrics font-size)]
+  [font-size checked? on-toggle]
+  (let [{:keys [checkmark check-border check-radius spacing lh]} (layout/size-metrics font-size)
+        color (if checked? "var(--us-fg-accent-gray-6baff86a)" "var(--us-fg-accent-blue-5536ed72)")]
     [:span {:class (str "us-697757cf us-2f32db7d us-0335ac08 fancy-checkbox-box " checkbox-inner-class " us-29a0b051")
             :content-editable false
+            ;; The box takes the click, not the text: the caret stays where it is.
+            :on-mouse-down (when on-toggle #(.preventDefault %))
+            :on-click (when on-toggle (fn [^js e] (.stopPropagation e) (on-toggle)))
             :style {:border-radius (px check-radius) :height (px checkmark) :width (px checkmark)
                     :background-color "rgba(0, 0, 0, 0)" :top (px (/ (- lh checkmark) 2))
                     :margin-left (px (- (+ (/ spacing 2) (/ checkmark 2))))}}
-     [:div {:role "checkbox" :tab-index -1 :aria-checked false
+     [:div {:role "checkbox" :tab-index -1 :aria-checked (boolean checked?)
             :class "us-29a0b051 us-2c0f3c06 us-a7b331c0 us-601513f5 us-f3397aed us-6f897a9f us-98400f23 us-ddaf8b98 us-48532285 us-841f5e76 us-5c948fe0 us-089367ae"
-            :style {:border-width (px check-border) :height (px checkmark) :width (px checkmark)}}]]))
+            :style {:border-width (px (if checked? 0 check-border)) :height (px checkmark) :width (px checkmark)}}]
+     ;; The box's outline, its fill and the check. Original: the fancy checkbox's drawing.
+     [:svg {:aria-hidden true :class "us-29a0b051 us-2c0f3c06 us-a7b331c0 us-e2682575"
+            :height checkmark :width checkmark :view-box (str "0 0 " checkmark " " checkmark)}
+      (let [inset (if checked? 0 (/ check-border 2))]
+        [:rect {:x inset :y inset :width (- checkmark (* 2 inset)) :height (- checkmark (* 2 inset))
+                :rx (- check-radius inset) :ry (- check-radius inset) :fill "none"
+                :style {:stroke color :stroke-width (if checked? 0 check-border)}}])
+      [:rect {:x 0 :y 0 :width checkmark :height checkmark :rx check-radius :ry check-radius
+              :class (str "us-830c48f3" (when-not checked? " us-ef238612 us-384f5c61")) :style {:fill color}}]
+      [:g {:class (str "us-830c48f3" (if checked? " us-c4a306ce" " us-ef238612 us-384f5c61"))}
+       [:svg {:height checkmark :width checkmark :view-box "0 0 18 18"}
+        [:path {:fill "var(--us-fg-on-color-31249f46)" :d "M7.05246 12.703L4.71542 10.6327C4.32275 10.2848 4.26832 9.69092 4.59149 9.27785C4.94407 8.82589 5.60426 8.76563 6.03313 9.14566L7.64267 10.5715L11.8624 5.36868C12.2043 4.94686 12.8205 4.87688 13.2479 5.21123C13.6867 5.55432 13.7589 6.18998 13.4082 6.62249L8.53443 12.632C8.19279 13.0529 7.57658 13.1229 7.14892 12.7895C7.11442 12.7623 7.08235 12.7331 7.05246 12.703Z"}]]]]]))
 
 (defn- page-fs
   "`k` times the doc's font size (the text size setting, --page-fs)."
@@ -791,20 +874,104 @@
     :task :task.state.text-options.full-screen/metrics
     :page.text-options.state/metrics))
 
-(def ^:private page-block-style
-  "A paragraph of a doc page: as wide as the page's ideal text width, centred."
-  {:max-width "var(--ideal-text-width)" :margin (str (page-lh 0.66) " auto 0")})
+(def ^:private title-class (str (gensym "title")))
+(def ^:private divider-class (str (gensym "divider")))
+(def ^:private child-block-class (str (gensym "child-block")))
+(def ^:private code-group-class (str (gensym "code-block-group")))
+(def ^:private code-inner-class (str (gensym "cbg")))
 
-(def ^:private page-title-style
-  {:max-width "var(--ideal-text-width)" :margin (str "0 auto " (page-lh 0.8)) :font-size (page-fs 2.2) :font-weight 700
-   :line-height (page-lh 1.6) :padding-left 0})
+(def ^:private heading-elements
+  "The element of each of the doc's headings (a :h1 block is an h2: the title is the h1)."
+  {:h1 :h2 :h2 :h3 :h3 :h4})
 
-(def ^:private heading-styles
-  "The doc's headings: element, font size, line height, top and bottom
-  margin. Measured from the original's page."
-  {:h1 [:h2 (page-fs 1.7) (page-lh 1.3) (page-lh 1.3) "4px"]
-   :h2 [:h3 (page-fs 1.35) (page-lh 1.13) (page-lh 0.66) "0px"]
-   :h3 [:h4 (page-fs 1.1) (page-lh 1) (page-lh 0.8) "0px"]})
+(defn- page-layout-rules
+  "The layout of a doc's blocks in its text theme, for the content class
+  `content-cls`: the margins between blocks of each type, the title and
+  headings, the bullets and numbers of lists, the code block's box, and
+  the drawn caret, which shows while the editor has the focus. In units of
+  the doc's text size (--page-fs) and line height (--page-lh). Original:
+  the :pages and :default block styles of the editor theme (yD, main.js
+  514835 and 441225), and the theme's base rules."
+  [content-cls]
+  (let [c (str "." content-cls)
+        b (str "." block-class)
+        p (str "." p-class)
+        m #(str "." (metrics-classes %))
+        g #(str "." (group-classes %))
+        lists [:ul :ol :checklist]
+        rule (fn [sel & kvs] (str sel "{" (apply str (map (fn [[k v]] (str (name k) ":" v ";")) (partition 2 kvs))) "}"))
+        each (fn [suffix is] (apply str (interpose "," (for [i is] (str c " " (m :ul) " ." counter-class "." ind-class "-" i suffix)))))]
+    (str
+     (rule (str c " " b) :margin "0 auto" :max-width "var(--ideal-text-width)" :position "relative")
+     (rule (str c " > " b ":first-child") :margin-top "0 !important")
+     (rule (str c " > " b ":last-child") :margin-bottom "0")
+     (rule (str c " ." child-block-class " > " b ":first-child") :margin-top "0 !important")
+     (rule (str c " ." child-block-class " > " b ":last-child") :margin-bottom "0")
+     (rule (str "." interactive-class " ." display-cursor-class) :display "none")
+     (rule (str "." interactive-class ":focus-within ." display-cursor-class) :display "block")
+     ;; (And while the block menu's search line has it: the caret stays in the block the menu is for.)
+     (rule (str "[data-wc=editor-page]:has([data-wc=block-menu-search]:focus) ." display-cursor-class) :display "block")
+     (rule (str c " ." title-class) :font-size (page-fs 2.2) :font-weight "700" :line-height (page-lh 1.6)
+           :margin-bottom (page-lh 0.8))
+     (rule (str c " " p) :margin-top (page-lh 0.66))
+     (rule (str c " " (m :h1) " + " p) :margin-top (page-lh 0.33))
+     (rule (str c " " (m :h2) " + " p) :margin-top (page-lh 0.2))
+     (rule (str c " " (m :h3) " + " p) :margin-top "2px")
+     (apply str (for [k (conj lists :togglelist)] (rule (str c " " (g k) " > " p) :margin-top "6px")))
+     (rule (str c " " (m :h1)) :font-size (page-fs 1.7) :font-weight "700" :line-height (page-lh 1.3)
+           :margin-top (page-lh 1.3) :margin-bottom "4px")
+     (rule (str c " " (m :h2)) :font-size (page-fs 1.35) :font-weight "700" :line-height (page-lh 1.13)
+           :margin-top (page-lh 1))
+     (rule (str c " " (m :h1) " + " (m :h2)) :margin-top (page-lh 0.66))
+     (rule (str c " " (m :h3)) :font-size (page-fs 1.1) :font-weight "700" :line-height (page-lh 1)
+           :margin-top (page-lh 0.8) :margin-bottom "0")
+     (rule (str c " ." divider-class) :margin-top (page-lh 1) :margin-bottom (page-lh 1))
+     (rule (str c " " (m :quote-block)) :margin-top (page-lh 0.66) :margin-bottom (page-lh 0.4))
+     ;; Code blocks: a line per block, in a box.
+     (rule (str c " ." code-group-class) :margin-top (page-lh 0.66) :margin-bottom (page-lh 0.66))
+     (rule (str c " ." code-inner-class) :background-color "transparent"
+           :box-shadow "inset 0 0 0 1px var(--color-code-border)" :text-align "left" :border-radius "4px"
+           :padding "8px 8px 8px 0" :position "relative" :word-break "break-all")
+     (rule (str c " ." code-inner-class "::before") :background-color "var(--color-code-block-bg)"
+           :border-radius "3.5px" :content "\"\"" :inset "0.5px" :pointer-events "none" :position "absolute")
+     (rule (str c " " (m :code-block)) :padding-left "8px" :font-family "Monsical, Courier, monospace"
+           :font-size (page-fs 0.85) :line-height (page-lh 1) :display "block" :position "relative" :width "auto")
+     ;; Lists: the items, their bullets and numbers.
+     (apply str (for [k (conj lists :togglelist)]
+                  (str (rule (str c " " (m k)) :margin-top "6px" :margin-bottom "0")
+                       (rule (str c " " (g k)) :margin-top "4px" :margin-bottom "0"))))
+     (rule (str c " " (m :ul)) :list-style-position "outside")
+     (rule (str c " " (m :ul) "::marker") :color "transparent" :pointer-events "none")
+     (rule (str c " " (m :ul) " ." counter-class) :user-select "none")
+     (rule (str c " " (m :ul) " ." counter-class "::before") :width "6px" :height "6px"
+           :top "calc((var(--page-lh) - 6px) / 2)" :border "1px solid" :position "absolute" :content "\"\""
+           :margin-left "-16px" :border-radius "50%" :box-sizing "border-box" :pointer-events "none"
+           :background "currentcolor")
+     (rule (each "::before" [1 4 7]) :background "transparent" :border-radius "50%")
+     (rule (each "::before" [2 5 8]) :background "currentcolor" :border-radius "0")
+     (rule (str c " " (m :ol)) :list-style-position "outside" :counter-increment "var(--counter)")
+     (rule (str c " " (m :ol) "::marker") :color "transparent" :content "counter(var(--counter))")
+     (rule (str c " " (m :ol) " ." counter-class) :user-select "none")
+     (rule (str c " " (m :ol) " ." counter-class "::before") :content "counter(var(--counter)) '.'"
+           :margin-left "-58px" :pointer-events "none" :position "absolute" :text-align "right" :width "50px"
+           :white-space "nowrap")
+     (rule (str c " " (m :checklist)) :list-style "none")
+     (rule (str c " " (m :checklist) " ." checkbox-inner-class) :width "16px" :height "16px" :position "absolute")
+     (rule (str c " " (m :togglelist)) :list-style "none")
+     ;; The marks. Original: the :default styles of the marks (yD [:default :code] …).
+     (rule (str c " ." (second (mark-tags :code))) :background-color "var(--color-inline-code-bg,var(--color-code-bg))"
+           :background-clip "padding-box" :border "1px solid var(--color-code-border)" :border-radius "2px"
+           :font-family "Monsical, Courier, monospace" :font-size "0.85em" :padding "2px 5px" :margin-right "1px")
+     (rule (str c " ." (second (mark-tags :highlight))) :color "inherit" :background-color "var(--color-highlight-bg)"
+           :mix-blend-mode "var(--highlight-blend-mode)")
+     ;; Inside a callout the blocks sit closer.
+     (let [in (str c " " (m :callout) " ." child-block-class " ")]
+       (str (rule (apply str (interpose "," (concat [(str in p) (str in "." divider-class)]
+                                                    (for [k (conj lists :togglelist)] (str in (m k)))
+                                                    (for [k (conj lists :togglelist)] (str in (g k))))))
+                  :margin-block "0")
+            (rule (str in (m :quote-block)) :margin-block "7px")
+            (rule (str c " " (m :callout) " ." code-group-class) :margin-block "7px"))))))
 
 (def ^:private placeholder-rules
   "An empty block's placeholder: its text after the caret, faded, on one line
@@ -885,33 +1052,35 @@
         ;; What the object type's plugins add to the block's style (a wireframe
         ;; component's text looks as drawn).
         css (plugin-views/block-css-of (:item-id object) object id block)
-        attrs {:class (cx block-class (if list? (metrics-classes tag) p-class)) :data-block-id (str id)
+        ;; In a doc, the class of the block's type places it (page-layout-rules).
+        type-class (cond list? (metrics-classes tag)
+                         (#{:h1 :h2 :h3} tag) (when page? (metrics-classes tag))
+                         (#{:image :attachment :table :embed :nest :divider :togglelist :code-block} tag) (when-not page? p-class)
+                         :else p-class)
+        attrs {:class (cx block-class type-class) :data-block-id (str id)
                :id (str "block-" eid "-" id)
                :style (if (= :ol tag)
                         {"--counter" (str "editor-indent" level) :padding-left pad}
                         {:padding-left pad})}]
     (case tag
-      :title ^{:key (str id)} [:h1 (assoc attrs :class (str block-class " title")
-                                          :style (merge page-title-style css))
+      :title ^{:key (str id)} [:h1 (assoc attrs :class (str block-class " " title-class) :style (merge {:padding-left 0} css))
                                (block-content object eid i n block mistakes)]
       (:h1 :h2 :h3)
-      (let [[el size lh top bottom] (heading-styles tag)
-            f (layout/heading-factors tag)
+      (let [f (layout/heading-factors tag)
             lhb (layout/line-height font-size)]
-        ^{:key (str id)} [el (assoc attrs :style (if page?
-                                                  {:position :relative :max-width "var(--ideal-text-width)"
-                                                   :margin (str top " auto " bottom)
-                                                   :font-size size :font-weight 700 :line-height lh :padding-left 0}
-                                                  {:font-size (px (* f font-size)) :font-weight 700 :line-height (px (* f lhb))
-                                                   :margin 0 :padding-left 0}))
+        ^{:key (str id)} [(heading-elements tag)
+                          (assoc attrs :style (if page?
+                                                {:padding-left 0}
+                                                {:font-size (px (* f font-size)) :font-weight 700 :line-height (px (* f lhb))
+                                                 :margin 0 :padding-left 0}))
                           handle (block-content object eid i n block mistakes)])
       (:image :attachment) ^{:key (str id)} [image-views/block attrs (:item-id object) id block]
       :table ^{:key (str id)} [@table-block-view attrs block]
       :embed ^{:key (str id)} [embed-views/block attrs (:item-id object) id block]
       :nest ^{:key (str id)} [nest-views/nest-block (-> attrs (update :class str " nest default-nest") (dissoc :style)) block]
       :divider ^{:key (str id)}
-      [:div (assoc attrs :style {:position :relative :max-width "var(--ideal-text-width)" :margin (str (page-lh 1) " auto")
-                                 :height "16px" :padding-left 0
+      [:div (assoc attrs :class (cx block-class divider-class)
+                         :style {:height "16px" :padding-left 0
                                  :color (if (= :line (:deco block)) "var(--color-divider, oklch(0.75 0.015 248))" "var(--color-divider-diamonds, oklch(0.75 0.015 248))")})
        (if (= :line (:deco block))
          [:svg {:width "100%" :height 16 :role "separator"} [:rect {:y "50%" :height 1 :width "100%" :fill "currentColor"}]]
@@ -941,12 +1110,12 @@
           [:path {:d "M4.7962 4.9004C5.0679 4.6892 5.0679 4.3108 4.7962 4.0996L0.97649 1.13032C0.59428 0.83321 0 1.07691 0 1.53075V7.4693C0 7.9231 0.59428 8.1668 0.97649 7.8697L4.7962 4.9004Z"}]]]]
        handle (block-content object eid i n block mistakes)]
       :code-block ^{:key (str id)}
-      [:div (assoc attrs :style (if page?
-                                  {:position :relative :font-family "ui-monospace, monospace" :white-space "pre-wrap"
-                                   :padding "0 8px" :min-height (page-lh 1) :font-size (page-fs 0.8333) :line-height (page-lh 1)}
-                                  (cond-> {:font-family layout/code-font-family :white-space "pre-wrap" :padding "0 8px"
-                                           :font-size (px (* 0.85 font-size)) :line-height (px (layout/line-height font-size))}
-                                    (:gutter block) (assoc :position :relative :padding-left (px (:pad (:gutter block)))))))
+      [(if page? :code :div)
+       (if page?
+         (assoc attrs :class (cx block-class (metrics-classes :code-block)) :style {:min-height (page-lh 1)})
+         (assoc attrs :style (cond-> {:font-family layout/code-font-family :white-space "pre-wrap" :padding "0 8px"
+                                      :font-size (px (* 0.85 font-size)) :line-height (px (layout/line-height font-size))}
+                               (:gutter block) (assoc :position :relative :padding-left (px (:pad (:gutter block)))))))
        handle
        (when-let [g (:gutter block)]
          [:span {:aria-hidden true :style {:position :absolute :left 0 :top 0 :width (px (:width g)) :text-align :center
@@ -956,16 +1125,21 @@
       (:ul :ol) ^{:key (str id)} [:li (assoc attrs :aria-level (inc level))
                                   [:span {:aria-hidden true :class (str counter-class " " ind-class "-" level)}]
                                   (block-content object eid i n block mistakes)]
-      :checklist ^{:key (str id)} [:li attrs
-                                   [:span {:class "us-697757cf us-4bff2973"}
-                                    [checkbox font-size]
-                                    (block-content object eid i n block mistakes)]]
+      :checklist ^{:key (str id)}
+      [:li attrs
+       ;; A checked item's text is struck through and dimmed. Original: the checklist block's renderer.
+       [:span (if (:checked? block)
+                {:class "us-697757cf us-4bff2973 us-ff512355"
+                 :style {:color "var(--us-fg-subtlest-275828fc)" :text-decoration-thickness "1px"
+                         "--color-link" "var(--us-fg-accent-blue-5536ed72)"}}
+                {:class "us-697757cf us-4bff2973"})
+        [checkbox font-size (:checked? block)
+         (when page? #(flow/dispatch :editor.core.views.input/toggle-checked (:item-id object) [id]))]
+        (block-content object eid i n block mistakes)]]
       ^{:key (str id)} [:p (cond
                              (and page? (or (pos? (:callout-level block 0)) (pos? (:quote-level block 0))))
-                             (update attrs :style merge {:position :relative :margin 0
-                                                         :padding-left (if (pos? (:quote-level block 0)) "16px" 0)})
-                             page?
-                             (update attrs :style merge page-block-style {:position :relative :padding-left pad})
+                             (update attrs :style merge {:padding-left (px (* 16 (:quote-level block 0)))})
+                             page? attrs
                              :else (if-let [{:keys [left top width height]} (block-box object block)]
                                      (update attrs :style merge css {:position :absolute :left (px left) :top (px top)
                                                                  :width (px width) :height (px height) :white-space :pre
@@ -1030,18 +1204,24 @@
          (mapcat
          (fn [callout-run]
            (let [callout? (pos? (:callout-level (second (first callout-run)) 0))
-                 inner (doall (mapcat
-                        (fn [quote-run]
-                          (let [quote? (pos? (:quote-level (second (first quote-run)) 0))
-                                blocks (doall (flat-blocks-view object eid font-size underlined quote-run n index))]
-                            (if quote?
-                              [^{:key (str "q" (ffirst quote-run))}
-                               [:blockquote {:class (str block-class " " (:quote-block metrics-classes))
-                                             :style {:position :relative :margin "7px auto" :max-width "var(--ideal-text-width)"
-                                                     :box-shadow "inset 3px 0 0 var(--us-bg-quote-1-b3d50fa2)"}}
-                                blocks]]
-                              blocks)))
-                        (partition-by (fn [[_ b]] (pos? (:quote-level b 0))) callout-run)))]
+                 ;; A quote's blocks in its box, those quoted deeper in a box of their own inside it.
+                 quoted (fn quoted [run level]
+                          (doall (mapcat
+                                  (fn [quote-run]
+                                    (if (> (:quote-level (second (first quote-run)) 0) level)
+                                      [^{:key (str "q" level (ffirst quote-run))}
+                                       ;; (Its bar, at the indent of its level, in the color of the level.)
+                                       [:blockquote {:class (str block-class " " (:quote-block metrics-classes))
+                                                     :style {:background-image (str "linear-gradient(90deg, var("
+                                                                                    (["--us-bg-quote-1-b3d50fa2" "--us-bg-quote-2-9442c3e6" "--us-bg-quote-3-a2295eaa"] (mod level 3))
+                                                                                    ") 100%, transparent 100%)")
+                                                             :background-position (str (* 16 level) "px center")
+                                                             :background-repeat "no-repeat" :background-size "3px 100%"
+                                                             :color "var(--us-fg-subtle-ec02c4a4)"}}
+                                        [:div {:class child-block-class} (quoted quote-run (inc level))]]]
+                                      (doall (flat-blocks-view object eid font-size underlined quote-run n index))))
+                                  (partition-by (fn [[_ b]] (> (:quote-level b 0) level)) run))))
+                 inner (quoted callout-run 0)]
              (if callout?
                (let [[first-id first-block] (first callout-run)]
                  [^{:key (str "c" first-id)}
@@ -1051,7 +1231,7 @@
                                  :background (callout-state/background (:callout-color first-block callout-state/default-color))}}
                    [callout-views/button (:item-id object) first-id (:callout-color first-block callout-state/default-color)
                     (:callout-icon first-block callout-state/default-icon)]
-                   inner]])
+                   [:div {:class child-block-class} inner]]])
                inner)))
          (partition-by (fn [[_ b]] (pos? (:callout-level b 0))) bs)))))))
 
@@ -1068,19 +1248,23 @@
                   (#{:ul :ol :checklist} tag)
                   [(with-meta (list-group tag 0 run render) {:key (str "g" (first (first run)))})]
                   (= :code-block tag)
-                  [^{:key (str "g" (first (first run)))}
-                   [:div {:class (str block-class " " (:code-block metrics-classes))
-                          :style (if (= :page (object-type object))
-                                   {:max-width "var(--ideal-text-width)" :margin (str (page-lh 0.66) " auto 0") :padding "8px 0"
-                                    :background "var(--color-code-block-bg)" :border-radius "4px"
-                                    :box-shadow "inset 0 0 0 1px var(--color-code-border)"}
-                                   {:position :relative :padding "8px 0" :background "var(--color-code-block-bg)" :border-radius "4px"
-                                    :border "1px solid var(--color-code-border)" :box-sizing "border-box"
-                                    :width (if code-object? "100%" "fit-content")})}
-                    (when gutter
-                      [:div {:aria-hidden true :style {:position :absolute :top 0 :bottom 0 :left (:width gutter)
-                                                       :border-left "1px solid var(--color-code-line-divider)" :pointer-events :none}}])
-                    (doall (map-indexed (fn [i [id b]] (render [id (cond-> b gutter (assoc :gutter gutter :line-n (inc i)))])) run))]]
+                  (let [lines [(when gutter
+                                 [:div {:aria-hidden true :style {:position :absolute :top 0 :bottom 0 :left (:width gutter)
+                                                                  :border-left "1px solid var(--color-code-line-divider)" :pointer-events :none}}])
+                               (doall (map-indexed (fn [i [id b]] (render [id (cond-> b gutter (assoc :gutter gutter :line-n (inc i)))])) run))]]
+                    (if (= :page (object-type object))
+                      ;; In a doc, the code block's box is the theme's (page-layout-rules).
+                      ;; Original: the code block group renderer (code-block-group > cbg).
+                      [^{:key (str "g" (first (first run)))}
+                       [:div {:class (str block-class " " code-group-class)}
+                        (into [:div {:class code-inner-class}] lines)]]
+                      [(with-meta
+                        (into [:div {:class (str block-class " " (:code-block metrics-classes))
+                                    :style {:position :relative :padding "8px 0" :background "var(--color-code-block-bg)" :border-radius "4px"
+                                            :border "1px solid var(--color-code-border)" :box-sizing "border-box"
+                                            :width (if code-object? "100%" "fit-content")}}]
+                              lines)
+                        {:key (str "g" (first (first run)))})]))
                   :else (map render run))))
             (partition-by (fn [[_ b]] (if (#{:ul :ol :checklist :code-block} (:tag b)) (:tag b) (gensym))) bs))))
 
@@ -1612,6 +1796,13 @@
          (flow/dispatch-sync ::editor/initialize props))
        (let [el (.-current content-ref)
              draft? (some? (:draft-id vk))
+             ;; A doc opened again doesn't take the keyboard until its text is clicked: only a new
+             ;; doc (no text yet) does, or one opened at a block. Original: the page editor's
+             ;; :auto-focus, true for an item just made.
+             take-focus? (and (not draft?)
+                              (or (not (:page? vk)) (:text-options vk)
+                                  (flow/sub @flow/app-db :board.input.state/focus-block)
+                                  (every? (comp empty? layout/block-text val) (get-in object [:data :content]))))
              remark-frame (atom nil)
              ;; A cell's editor is the one the cell had ready: it measures and
              ;; takes the keyboard without the events of a mount, and engages.
@@ -1640,7 +1831,7 @@
                                                                               :height (.-height r)}))))
          (fire :editor.plugin.hooks/on-first-measure editor-id)
          (when el
-           (when-not draft?
+           (when take-focus?
              (.focus el)
              (if (= :all (flow/sub @flow/app-db :board.input.state/autoselect))
                ;; From the start of the text to its end, in its text nodes: the caret is at the
@@ -1665,7 +1856,7 @@
                  (fire :editor.spelling.state/mark-all-blocks-dirty editor-id))
              (do (fire :editor.spelling.state/mark-all-blocks-dirty editor-id)
                  (fire :editor.spelling.state/spellcheck-dirty-blocks editor-id)))
-           (when-not draft?
+           (when take-focus?
              (fire :editor.core.state.focus/set-dom-focus editor-id true)
              (fire :editor.selection.dom/sync-selection! editor-id)
              (fire :editor.core.state.focus/set-focus-dom-input-on-update editor-id false))
@@ -1720,12 +1911,26 @@
      (fn []
        (let [;; The selection as the user last left it (or an edit placed it).
              good (atom nil)
+             ;; The drawn caret where the selection is now. (The selection in a field of the
+             ;; editor's own, the block menu's search line, leaves it where it was in the text.)
+             redraw-cursor! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))
+                                   elsewhere? (let [^js sel (js/window.getSelection)
+                                                    content (.-current content-ref)]
+                                                (and (:page? vk) content sel (.-anchorNode sel)
+                                                     (not (.contains content (.-anchorNode sel)))))]
+                               (when-not elsewhere? (set-cursor! (fn [old] (if (= old c) old c))))
+                               c)
              observer (js/MutationObserver.
-                       (fn [_]
+                       (fn [^js records]
                          (let [content (.-current content-ref)
                                target (or (.-current placed-ref) @good)
-                               sel (js/window.getSelection)]
+                               sel (js/window.getSelection)
+                               ;; (Only the text drawn again takes the selection off: a block's style or
+                               ;; class changing, a hover, does not, and the selection may have just
+                               ;; been moved by a key before its event says so.)
+                               redrawn? (some #(not= "attributes" (.-type ^js %)) (array-seq records))]
                            (cond
+                             (not redrawn?) nil
                              (and content target (not @(.-current pending-caret))
                                   (reset-to-start? (dom-selection content) target))
                              (place-caret! content target)
@@ -1734,9 +1939,11 @@
                              ;; caret goes in now, as the original's is at the text's start.
                              (and content (not target) (not (:page? vk)) (= content js/document.activeElement)
                                   (= content (.-anchorNode sel)) (.-isCollapsed sel))
-                             (when-let [pos (dom-selection content)] (place-caret! content (first pos)))))))
-             update! #(let [c (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size))]
-                        (set-cursor! (fn [old] (if (= old c) old c)))
+                             (when-let [pos (dom-selection content)] (place-caret! content (first pos))))
+                           ;; The text drawn again can move the caret's line (a block put before
+                           ;; it) with no change of the selection: the caret follows.
+                           (redraw-cursor!))))
+             update! #(let [c (redraw-cursor!)]
                         ;; Typewriter mode (focus mode): the text scrolls by as far as
                         ;; the caret moved, which keeps it where it was on the screen.
                         ;; Original: the zen mode plugin's scroller (RYf).
@@ -1800,7 +2007,9 @@
          ;; Drawing the text again can take the selection off it at once, before the selection event
          ;; (and before a key typed meanwhile reads it): it is put back as soon as the text is drawn.
          (when-let [content (.-current content-ref)]
-           (.observe observer content #js {:childList true :subtree true :characterData true}))
+           (.observe observer content #js {:childList true :subtree true :characterData true
+                                             ;; (A block indented or turned into another kind moves the caret too.)
+                                             :attributes true :attributeFilter #js ["style" "class"]}))
          #(do (js/document.removeEventListener "selectionchange" update!)
               (.disconnect observer)
               (swap! selection-dom/current (fn [cur] (when-not (= (:object-id cur) (:item-id object)) cur)))
@@ -1890,7 +2099,13 @@
             eid (if (and (not comment?) (:pane-id vk))
                   (str (:item-id object) "-" (name (:pane-id vk)))
                   (str "page-" (:item-id object)))
-            only-title? (and (not comment?) (<= (count (get-in object [:data :content])) 1))
+            ;; (A doc of its title and the empty paragraph that ends every doc.)
+            only-title? (and (not comment?)
+                             (let [blocks (get-in object [:data :content])]
+                               (and (<= (count blocks) 2)
+                                    (every? (fn [[_ b]] (or (= :title (:tag b))
+                                                            (and (= :p (:tag b :p)) (empty? (layout/block-text b)))))
+                                            blocks))))
             reorder-handlers (reorder-views/handlers vk content-ref)
             pointer-handlers (block-button/pointer-handlers content-ref)
             note? (contains? #{:note :task} (:text-options vk))
@@ -1916,7 +2131,7 @@
                              (when page-metrics (page-vars page-metrics)))}
          ;; The rules the editor's plugins add (plugin-css).
          [:style (plugin-views/rules->css theme-cls (plugin-views/css-of (:item-id object)))]
-         [:style (page-rules theme-cls content-cls)]
+         [:style (str (page-rules theme-cls content-cls) (when-not comment? (page-layout-rules content-cls)))]
          [reorder-views/styles content-cls]
          ;; Paragraph focus (focus mode): the blocks beside the ones with the
          ;; selection dim. Original: the zen-mode plugin's block styles (Htd).
@@ -1950,8 +2165,10 @@
                    :on-mouse-leave (:on-mouse-leave pointer-handlers)
                    :on-drag-over (:on-drag-over reorder-handlers)
                    :on-drop (:on-drop reorder-handlers)
-                   ;; Back in the text after the bar let go of it: the editor has the keyboard again.
-                   :on-focus #(when (false? (flow/sub @flow/app-db :editor.core.state.focus/dom-focus? (:item-id object)))
+                   ;; Back in the text after the bar let go of it, or clicked in a doc opened
+                   ;; again (which doesn't take the keyboard as it opens): the editor has it now.
+                   :on-focus #(when-not (flow/sub @flow/app-db :editor.core.state.focus/dom-focus? (:item-id object))
+                                (flow/dispatch :editor.core.state.focus/request-focus (:item-id object))
                                 (flow/dispatch :editor.core.state.focus/set-dom-focus (:item-id object) true))
                    :suppress-content-editable-warning true
                    :data-slate-editor true
@@ -2096,7 +2313,7 @@
     [:div {:data-wc "editor-page-history"
            :class (str theme-cls " contextbar-theme-pages us-44a0e978")
            :style (merge editor-board-style pages-theme-vars (page-vars metrics))}
-     [:style (page-rules theme-cls content-cls)]
+     [:style (str (page-rules theme-cls content-cls) (page-layout-rules content-cls))]
      (when (seq changed-ids)
        [:style (str (apply str (interpose "," (for [id changed-ids] (str "." content-cls " [data-block-id=\"" id "\"]"))))
                     "{background:oklch(80% 0.1551 89 / 25%);border-radius:3px}")])
