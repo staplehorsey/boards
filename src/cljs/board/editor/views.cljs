@@ -485,7 +485,12 @@
         (when (pos? (.-rangeCount native))
           (.appendChild div (.cloneContents (.getRangeAt native 0))))
         (.setData data "text/plain" (clojure.string/join "\n" (map #(apply str (map :text (:leaves %))) blocks)))
-        (.setData data "text/html" (.-innerHTML div))
+        ;; The blocks go in the HTML too, which the system clipboard keeps (a type of our own it
+        ;; may not): a span whose data-whi-clipboard holds them. Original: the editor's copy
+        ;; (r0b: text/html with the span of the hiccup, C3b).
+        (let [span (js/document.createElement "span")]
+          (.setAttribute span "data-whi-clipboard" (pr-str blocks))
+          (.setData data "text/html" (str (.-outerHTML span) (.-innerHTML div))))
         (.setData data clipboard/hiccup-type (pr-str blocks))
         (when cut?
           (let [rect-before (object-rect vk object-id)]
@@ -536,6 +541,26 @@
     (when (and n (.contains content n))
       (some-> (if (= 3 (.-nodeType n)) (.-parentElement n) n) (.closest "[data-block-id]") .getBoundingClientRect))))
 
+(defn- native-line-move
+  "Where the browser's own move of a line `direction` (:up :down) takes the caret from the
+  selection's focus: a position of the text, or nil when it stays on its line or leaves the text.
+  The selection is left as it was. Original: nGd (setBaseAndExtent at the focus, then
+  modify \"move\" \"line\")."
+  [^js content direction]
+  (let [sel (js/window.getSelection)]
+    (when (and sel (pos? (.-rangeCount sel)) (.-modify sel) (.contains content (.-focusNode sel)))
+      (let [an (.-anchorNode sel) ao (.-anchorOffset sel)
+            fnode (.-focusNode sel) fo (.-focusOffset sel)
+            from (dom-position content fnode fo)
+            before (some-> (focus-rect content) .-top)]
+        (.setBaseAndExtent sel fnode fo fnode fo)
+        (.modify sel "move" (if (= :up direction) "backward" "forward") "line")
+        (let [nn (.-focusNode sel) no (.-focusOffset sel)
+              to (when (and nn (.contains content nn)) (dom-position content nn no))
+              after (some-> (focus-rect content) .-top)]
+          (.setBaseAndExtent sel an ao fnode fo)
+          (when (and to (not= to from) before after (not= before after)) to))))))
+
 (defn- line-target
   "Where moving one visual line `direction` (:up :down), or to the start
   or end of the line (:line-start :line-end), takes the caret: the position
@@ -558,6 +583,8 @@
       (let [at (fn [y] (when-let [cr (some-> js/document .-caretRangeFromPoint (.call js/document x y))]
                          (when-let [pos (dom-position content (.-startContainer cr) (.-startOffset cr))]
                            [pos (.-startContainer cr) (.-startOffset cr)])))]
+        (if-let [native (when (#{:up :down} direction) (native-line-move content direction))]
+          native
         (if (#{:up :down} direction)
           ;; The point just above or below the line can be in the space between two blocks:
           ;; the next line is the first one further on whose caret is on another line.
@@ -589,7 +616,7 @@
                           ;; asked again at its middle.)
                           (or (first (at mid)) pos)
                           (recur (+ y step)))))))
-          (first (at y)))))))
+          (first (at y))))))))
 
 (defn- on-key-down [vk object content-ref pending-caret open-link! ^js e]
   (let [key (.-key e)
@@ -617,15 +644,33 @@
                          :else :character)
               plain-line? (and line? selection (not (.-metaKey e)) (not (.-ctrlKey e)) (not (.-altKey e)))
               target (when plain-line?
-                       (let [t (line-target (.-current content-ref) direction)
+                       (let [atomic? (and (#{:up :down} direction)
+                                          (input/atomic-tags (get-in o [:data :content block-id :tag])))
+                             t (when-not atomic? (line-target (.-current content-ref) direction))
                              ids (map first (input/sorted-blocks o))]
                          (cond
+                           ;; On a block that is not text (an embed, a picture): the block before
+                           ;; or after it.
+                           atomic?
+                           (let [[before after] (split-with #(not= % block-id) ids)]
+                             (if (= :up direction)
+                               (if-let [id (last before)] [id (count (nodes/text (input/block-content o id)))] [block-id 0])
+                               (if-let [id (second after)] [id 0] [block-id 0])))
                            ;; The next line is out of the window: the block before or after.
                            (= :offscreen t)
                            (let [[before after] (split-with #(not= % block-id) ids)]
                              (if (= :up direction)
                                (if-let [id (last before)] [id (count (nodes/text (input/block-content o id)))] [(first ids) 0])
                                (if-let [id (second after)] [id 0] (input/end-position o))))
+                           ;; Out of the block onto the next one with text: a block that is not
+                           ;; text between (a divider, a picture) is where it stops, as the
+                           ;; original's caret does on its own.
+                           (and t (vector? t) (not= (first t) block-id))
+                           (let [[before after] (split-with #(not= % block-id) ids)
+                                 next-id (if (= :up direction) (last before) (second after))]
+                             (if (and next-id (input/atomic-tags (get-in o [:data :content next-id :tag])))
+                               [next-id 0]
+                               t))
                            t t
                            ;; Past the first or last line: the ends of the text.
                            (= :up direction) [(first ids) 0]
@@ -2011,7 +2056,13 @@
                                                      ^js el (if (= 1 (some-> n .-nodeType)) n (some-> n .-parentElement))]
                                                  ;; (A table's cells have their own caret; on the table as a
                                                  ;; whole there is none, as in the original.)
-                                                 (some-> el (.closest "[data-wc=table-block]")))
+                                                 (or (some-> el (.closest "[data-wc=table-block]"))
+                                                     ;; (Nor on a block that isn't text, which is
+                                                     ;; selected as a whole: an embed, a picture.)
+                                                     (when-let [[_ [id]] (some-> (.-current content-ref) dom-selection)]
+                                                       (input/atomic-tags
+                                                        (get-in (input/object @flow/app-db vk (:item-id object))
+                                                                [:data :content id :tag])))))
                                        (dom-caret-rect (.-current interactive-ref) (if (:page? vk) :auto font-size)))
                                    elsewhere? (let [^js sel (js/window.getSelection)
                                                     content (.-current content-ref)]
@@ -2231,14 +2282,14 @@
                                 (->> blocks (drop-while #(not= % (first start))) (take-while #(not= % (first end)))
                                      (concat [(first end)]) (filter some?)))
                               [])))
-            ;; Typewriter mode turned on: the caret's line goes to the middle at once (the
-            ;; selection's handler centers it).
+            ;; Typewriter mode turned on: the caret's line goes to the middle at once; the text at
+            ;; another size or width: the caret is drawn where the text took it (the selection's
+            ;; handler does both).
             _ (react/use-effect
                (fn []
-                 (when typewriter?
-                   (js/requestAnimationFrame #(js/document.dispatchEvent (js/Event. "selectionchange"))))
+                 (js/requestAnimationFrame #(js/document.dispatchEvent (js/Event. "selectionchange")))
                  js/undefined)
-               #js [(boolean typewriter?)])]
+               #js [(boolean typewriter?) (pr-str page-metrics)])]
         [:div {:data-wc (if comment? "editor-comment" "editor-page")
                :on-key-down #(on-key-down vk object content-ref (.-current pending-caret) open-link! %)
                :on-mouse-down #(do (drop-outside-anchor! %) (reset! goal-x nil) (reset! (.-current pending-caret) nil))

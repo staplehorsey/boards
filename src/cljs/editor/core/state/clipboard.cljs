@@ -169,6 +169,14 @@
   [db vk object-id anchor focus blocks]
   (input/insert-blocks! db vk object-id anchor focus (kept (vec blocks) (target db vk object-id))))
 
+(defn- hiccup-in-html
+  "The editor's own blocks a copy put in its HTML (the data-whi-clipboard of a span), as text."
+  [html]
+  (when (and (seq html) (str/includes? html "data-whi-clipboard"))
+    (some-> (.parseFromString (js/DOMParser.) html "text/html")
+            (.querySelector "[data-whi-clipboard]")
+            (.getAttribute "data-whi-clipboard"))))
+
 (defn- read-hiccup [s]
   (when (seq s)
     (try (let [v (reader/read-string s)] (when (and (vector? v) (every? map? v)) v))
@@ -192,8 +200,9 @@
 (defn insert-attachment-block
   "Puts the block of `attachment` into doc `page-id` where the file was
   pasted: after block `after-id`, in place of it when that is an empty
-  paragraph. The caret goes to the block after it, an empty paragraph when
-  the file was the last of the doc. The block is `block-id`."
+  paragraph, with an empty paragraph after it when it is the last of the doc. The caret is on
+  the block (it is selected, as the original's: what is typed then goes after it). The block is
+  `block-id`."
   [db vk page-id after-id block-id attachment]
   (if-let [o (input/object db vk page-id)]
     (let [blocks (input/sorted-blocks o)
@@ -208,7 +217,7 @@
           o (assoc-in o [:data :content block-id] (assoc (attachment-block attachment) :idx idx))
           o (if nxt o (assoc-in o [:data :content caret-id] {:tag :p :idx (str-index/key-between idx nil) :content []}))]
       (-> (input/save-object (input/before-edit db (input/object db vk page-id) nil) vk o)
-          (assoc ::input/caret [caret-id 0])
+          (assoc ::input/caret [block-id 0])
           ;; A picture is the selected block, to be sized, captioned, cropped.
           (cond-> (= :image (attachment-model/kind attachment)) (image/select page-id block-id))))
     db))
@@ -295,7 +304,8 @@
   pasted. Original: the editor's paste-handler (osd), whose branches are in
   this order."
   [db vk object-id anchor focus {:keys [text html hiccup files]}]
-  (let [opts (target db vk object-id)
+  (let [hiccup (or (not-empty hiccup) (hiccup-in-html html))
+        opts (target db vk object-id)
         blocks (when (and (seq html) (not (and (seq text) (mrkdwn/markdown-text? text))))
                  (html-model/parse-blocks html opts))]
     (cond (and (seq files) (files-supported? db vk object-id)) (paste-attachments db vk object-id anchor focus (vec files))

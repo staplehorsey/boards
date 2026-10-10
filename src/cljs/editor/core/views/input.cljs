@@ -463,9 +463,9 @@
 
 (defn selection-blocks
   "The text from `start` to `end` (in order) as blocks to paste:
-  [{:tag :indent :checked? :leaves}]. The first one has no tag (it continues
-  the block pasted into). Original: the editor's copy, which keeps the
-  blocks' hiccup (paste-hiccup's data)."
+  [{:tag :indent :checked? :leaves}], each with its block's kind (the first gives it to the block
+  it is pasted at the start of, as any pasted block does). Original: the editor's copy, which
+  keeps the blocks' hiccup, the first block's tag too."
   [o start end]
   (let [blocks (sorted-blocks o)
         i (block-index blocks (first start))
@@ -478,9 +478,9 @@
                      [_ after] (nodes/split-leaves leaves from)
                      [kept _] (nodes/split-leaves (nodes/leaves (nodes/build after)) (- to from))]]
            (cond-> {:leaves (vec kept)}
-             (> k i) (assoc :tag (:tag block :p) :indent (:indent block 0)
-                              :quote-level (:quote-level block 0) :callout-level (:callout-level block 0))
-             (and (> k i) (= :checklist (:tag block))) (assoc :checked? (boolean (:checked? block))))))))
+             true (assoc :tag (:tag block :p) :indent (:indent block 0)
+                         :quote-level (:quote-level block 0) :callout-level (:callout-level block 0))
+             (= :checklist (:tag block)) (assoc :checked? (boolean (:checked? block))))))))
 
 (defn set-caret
   "Where the caret goes once the edit is rendered: a position, or
@@ -637,7 +637,8 @@
                  (loop [j (dec close)]
                    (cond (neg? j) nil
                          (= typed (subs text j (inc j)))
-                         (when (or (zero? j) (re-find #"\W" (subs text (dec j) j))) j)
+                         ;; (Not doubled on its left either: "**b**" stays as it is.)
+                         (when (or (zero? j) (and (re-find #"\W" (subs text (dec j) j)) (not= typed (subs text (dec j) j)))) j)
                          :else (recur (dec j)))))]
       (when (and open (shortcuts? o) (not= :code-block (:tag block))
                  (not-any? #(= :code (nodes/mark-key %)) (marks-at-pos o [id close])))

@@ -19,6 +19,8 @@ export async function newDoc(page) {
 // of the blocks and the selection after each key from the recorded ones, as lines.
 // With `record`, nothing is compared: each step gets the blocks and the selection seen.
 export async function playCase(page, settle, c, {record = false} = {}) {
+  // (Copy and paste go through the system clipboard.)
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   await newDoc(page);
   await page.keyboard.type('T');
   await page.keyboard.press('Enter');

@@ -8,6 +8,7 @@
             [editor.core.views.field :as field]
             [editor.embed.model :as model]
             [editor.embed.state :as state]
+            [editor.selection.dom :as selection-dom]
             [editor.nest.views :as nest-views]
             [items.model :as items-model]
             [items.state]
@@ -31,7 +32,11 @@
   (let [text (r/atom "") selected (r/atom 0)]
     (fn [editor-id block-id]
       (let [rs (if (model/address @text) [] (state/results @flow/app-db @text editor-id))
-            choose! (fn [item] (flow/dispatch-sync ::state/set-embed editor-id block-id {:item-id (:item-id item)}))]
+            ;; The doc has the keyboard again, on the block embedded (selected, as the original's).
+            back! (fn []
+                    (swap! flow/app-db assoc :editor.core.views.input/caret [block-id 0])
+                    (some-> @selection-dom/current :place-caret! (apply [])))
+            choose! (fn [item] (flow/dispatch-sync ::state/set-embed editor-id block-id {:item-id (:item-id item)}) (back!))]
         [:div {:data-wc "embed-input" :content-editable false
                :style {:width width :margin "0 auto" :box-sizing :border-box :border "1px solid var(--us-border-subtle-7ef9e9b5)"
                        :border-radius "6px" :background "var(--color-card-bg, var(--us-bg-base-4315fdef))" :padding "6px 12px" :font-size "var(--page-fs)"}}
@@ -42,7 +47,7 @@
                                  (case (.-key e)
                                    "Enter" (do (.preventDefault e)
                                                (if (model/address @text)
-                                                 (flow/dispatch-sync ::state/embed-text editor-id block-id @text)
+                                                 (do (flow/dispatch-sync ::state/embed-text editor-id block-id @text) (back!))
                                                  (when-let [item (nth rs @selected nil)] (choose! item))))
                                    "ArrowDown" (do (.preventDefault e) (when (seq rs) (swap! selected #(mod (inc %) (count rs)))))
                                    "ArrowUp" (do (.preventDefault e) (when (seq rs) (swap! selected #(mod (dec %) (count rs)))))

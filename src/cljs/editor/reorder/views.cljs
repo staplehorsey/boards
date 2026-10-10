@@ -23,7 +23,9 @@
         mid #(let [r (.getBoundingClientRect %)] (+ (.-top r) (/ (.-height r) 2)))]
     (when (seq els)
       (let [el (or (first (filter #(let [r (.getBoundingClientRect %)] (<= (.-top r) y (.-bottom r))) els))
-                   (if (< y (.-top (.getBoundingClientRect (first els)))) (first els) (last els)))]
+                   ;; (Between two blocks: the nearer one.)
+                   (apply min-key #(let [r (.getBoundingClientRect %)] (min (js/Math.abs (- y (.-top r))) (js/Math.abs (- y (.-bottom r)))))
+                          els))]
         [(uuid (.getAttribute el "data-block-id")) (> y (mid el))]))))
 
 (defn handlers
@@ -39,4 +41,6 @@
               (when (flow/sub @flow/app-db ::state/drag)
                 (.preventDefault e)
                 (flow/dispatch-sync ::state/drag-drop vk)
-                (js/setTimeout #(when-let [place! (:place-caret! @selection-dom/current)] (place!)) 0)))})
+                ;; (At once, while the blocks moved are still to be drawn: the caret is put at the
+                ;; start of the first one as they are.)
+                (when-let [place! (:place-caret! @selection-dom/current)] (place!))))})
