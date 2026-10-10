@@ -11,6 +11,7 @@
             [board.guides.state]
             [board.guides.state.alignment :as alignment]
             [board.guides.state.toggle]
+            [board.movable.views.add :as add-views]
             [board.object.render :as render]
             [board.object.state.upd :as upd]
             [board.placeholder.state :as placeholder]
@@ -76,6 +77,15 @@
         [from to] (if (= end :from) [p fixed] [fixed p])
         rect (box from to)]
     [(update object :data assoc :rect rect :from-rel (rel-in from rect) :to-rel (rel-in to rect)) p]))
+
+(defmethod add-views/dragged-placeholder :w-divider [db vk object start-page-pos {:keys [page-xy shift?]}]
+  ;; Drawing a line out with the line tool: from where the press was to the
+  ;; pointer, whichever way it goes. Original: MUg (the press) and NUg (the drag).
+  (let [snap? (not (flow/sub db :board.guides.state.toggle/no-snap?))
+        start (placed db vk (flow/sub db ::viewport/window->board-pos vk start-page-pos) nil snap? false)
+        end (placed db vk (flow/sub db ::viewport/window->board-pos vk page-xy) start snap? shift?)
+        rect (box start end)]
+    (update object :data assoc :rect rect :from-rel (rel-in start rect) :to-rel (rel-in end rect))))
 
 (flow/reg-sub ::moving ::moving)
 

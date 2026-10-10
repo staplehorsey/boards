@@ -3,8 +3,7 @@
   :dark, or :system) and the OS preference."
   (:require [account.state.user :as user]
             [goog.net.Cookies]
-            [uni.flow :as flow]
-            [workspace.state.get :as get]))
+            [uni.flow :as flow]))
 
 (def ^:private setting-path [:settings :color-mode])
 (def ^:private modes [:whimsy :light :dark :system])
@@ -62,11 +61,10 @@
 
 (flow/reg-event ::init-root init-root)
 
-(flow/reg-sub ::pure-light-mode-feature? identity [::get/feature? :pure-light-mode])
-
-(flow/reg-sub ::color-mode-options
-              (fn [pure-light?] (if pure-light? color-mode-options (filterv #(not= :light (:value %)) color-mode-options)))
-              [::pure-light-mode-feature?])
+;; The original offers Pure Light only behind its :pure-light-mode feature;
+;; here it is a regular choice (its tokens are the stylesheet's
+;; us-theme-light ones).
+(flow/reg-sub ::color-mode-options (fn [_] color-mode-options))
 
 (defn cycle-color-mode [db]
   (let [current (flow/sub db ::color-mode)
