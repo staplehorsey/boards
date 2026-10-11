@@ -7,10 +7,14 @@
 (defn scroll-to-cursor
   "Pans the viewport so the caret's line (`caret-rect`, board coordinates)
   stays in view. Original: scroll-to-cursor.
-  The original scrolls the editor's own scroller by a margin, with an animation; the board has none, so the viewport pans to keep the line in view."
+  The original scrolls the editor's own scroller by a margin, with an animation; the board has none, so the viewport pans to keep the line in view.
+  It pans once the line comes within a margin of the view's edge (40px above, 80 below, 20 at
+  the sides), not once it has left it: the line never reaches the edge half cut."
   [db vk caret-rect]
-  (let [visible (flow/sub db ::viewport/visible-canvas-rect vk)]
-    (if (and visible caret-rect (not (rect/contains-rect? caret-rect visible)))
+  (let [visible (flow/sub db ::viewport/visible-canvas-rect vk)
+        zoom (or (flow/sub db ::viewport/zoom vk) 1)
+        near (some-> caret-rect (rect/outset {:left (* zoom 20) :right (* zoom 20) :top (* zoom 40) :bottom (* zoom 80)}))]
+    (if (and visible near (not (rect/contains-rect? near visible)))
       (viewport/scroll-rect-into-view db vk caret-rect)
       db)))
 

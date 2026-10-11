@@ -246,9 +246,37 @@
         [id (count (layout/block-text block))]))))
 
 (defn- caret-rect
-  "The board rect of the edited text (scrolled into view while typing)."
+  "The board rect of the edited text (its caret's when that can't be measured)."
   [object]
   (get-in object [:data :text-rect]))
+
+(defn- caret-board-rect
+  "The board rect of the caret (the selection's focus) as drawn, or nil."
+  [vk]
+  (let [sel (js/getSelection)]
+    (when (and sel (pos? (.-rangeCount sel)) (.-focusNode sel))
+      (let [r (js/document.createRange)
+            node (.-focusNode sel)]
+        (.setStart r node (.-focusOffset sel))
+        (.collapse r true)
+        (let [^js cr (or (first (filter #(pos? (.-height %)) (array-seq (.getClientRects r))))
+                         ;; (An empty line has no rect of its own: its element's.)
+                         (let [el (if (= 1 (.-nodeType node)) node (.-parentElement node))]
+                           (some-> el .getBoundingClientRect)))]
+          (when (and cr (pos? (.-height cr)))
+            (let [to-board #(flow/sub @flow/app-db :board.viewport.state/window->board-pos vk % :precise? true)
+                  a (to-board {:x (.-left cr) :y (.-top cr)})
+                  b (to-board {:x (.-left cr) :y (.-bottom cr)})]
+              {:x (:x a) :y (:y a) :width 1 :height (max 1 (- (:y b) (:y a)))})))))))
+
+(defn- scroll-to-caret!
+  "Keeps the caret's line in view, once what was typed is drawn (the next frame): just that line,
+  so a text taller than the view grows down with the caret instead of the view going back to its
+  top. Original: scroll-to-cursor, on the editor's caret."
+  [vk object]
+  (js/requestAnimationFrame
+   (fn []
+     (flow/dispatch :editor.selection.state/scroll-to-cursor vk (or (caret-board-rect vk) (caret-rect object))))))
 
 (defn- object-rect [vk object-id]
   (get-in @flow/app-db [:items (:file-id vk) :woc :items object-id :data :rect]))
@@ -399,7 +427,7 @@
                   (flow/dispatch-sync ::input/insert-replacement-text! vk object-id anchor focus text)
                   (reset! typed-at (let [c (input/caret @flow/app-db)] (when (vector? c) c)))
                   (caret-after! pending-caret)
-                  (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect (edited vk object-id)))
+                  (scroll-to-caret! vk (edited vk object-id))
                   (remeasure! vk object-id rect-before))]
     (when-not composing? (.preventDefault e))
     (reset! typed-at nil)
@@ -471,7 +499,7 @@
                           {:text text :html html :files files
                            :hiccup (not-empty (some-> data (.getData clipboard/hiccup-type)))})
       (caret-after! pending-caret)
-      (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect (edited vk object-id)))
+      (scroll-to-caret! vk (edited vk object-id))
       (remeasure! vk object-id rect-before))))
 
 (defn- on-copy
@@ -672,7 +700,7 @@
             (do (reset! pending-caret nil)
                 (flow/dispatch :editor.selection.move/keyboard-move vk (:item-id object) anchor focus direction unit
                                (.-shiftKey e) nil)))
-          (flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect object))
+          (scroll-to-caret! vk object)
           (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id)
           (flow/dispatch :editor.core.state.hover/set-hover-block-id block-id)))
       (when-not (#{"ArrowLeft" "ArrowRight" "ArrowUp" "ArrowDown" "Home" "End"} key) (reset! pending-caret nil)))
@@ -682,7 +710,7 @@
      {:vk vk :editor-id (:item-id object) :selection (sel)
       :caret-after! #(caret-after! pending-caret)
       :select-caret! #(select-caret! (.-current content-ref) pending-caret)
-      :scroll! #(flow/dispatch :editor.selection.state/scroll-to-cursor vk (caret-rect object))}
+      :scroll! #(scroll-to-caret! vk object)}
      e)
     ;; In a doc: Esc leaves focus mode; the shortcuts of the text size
     ;; (mod -, mod =) and of a comment on the selection (mod shift M).
