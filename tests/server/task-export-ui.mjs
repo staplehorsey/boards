@@ -42,8 +42,8 @@ await run('task export UI', async browser => {
     const lines = text.trimEnd().split('\r\n');
     assert.equal(lines[0], 'Title,Status,Assignee,Due date,Tags,Followers,Created,Updated,Link');
     assert.equal(lines.length, 3);
-    assert.ok(lines.some(l => l.startsWith('Write the spec,Open,')), text);
-    assert.ok(lines.some(l => l.startsWith('"Ship, then rest",Open,')), text);
+    assert.ok(lines.some(l => l.startsWith('Write the spec,Early ideas,')), text);
+    assert.ok(lines.some(l => l.startsWith('"Ship, then rest",Early ideas,')), text);
   });
 
   await step('Tasks with comments adds the Comments column', async () => {
