@@ -15,8 +15,11 @@
 // outline set, so each style has a single 24px partition:
 //   o24-0  the strokes in #444 (the color the original's glyphs use, which
 //          the draw code replaces with the icon's color)
-//   g24-0  closed shapes filled with #444; the other strokes of such an icon
-//          are "white", the original's knockout color (LTd/NTd in main.js)
+//   g24-0  the strokes in #444 over their closed shapes filled with #444: solid
+//          for an icon of a single shape (a star, a heart), else at 30%, so the
+//          lines inside a shape still show (a white "knockout" line, as the
+//          original's own filled art has, vanishes on a white or dark ground and
+//          turned framed icons such as a calendar into plain boxes)
 //   c24-0  strokes in the color of the icon's category
 //
 //   node tools/build-icons.mjs [path/to/lucide-static]
@@ -35,7 +38,7 @@ const version = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8
 
 const SIZE = 24;
 const INK = '#444';
-const KNOCKOUT = 'white';
+const SHADE = 0.3;
 
 const closed = (tag, a) => {
   if (['circle', 'rect', 'ellipse', 'polygon'].includes(tag)) return true;
@@ -54,12 +57,13 @@ const outline = (children) =>
   ['g', {fill: 'none', stroke: INK, ...lineAttrs}, ...children.map(([tag, a]) => element(tag, a))];
 
 const filled = (children) => {
-  const solid = children.some(([tag, a]) => closed(tag, a));
-  if (!solid) return outline(children);
+  const shapes = children.filter(([tag, a]) => closed(tag, a));
+  if (!shapes.length) return outline(children);
+  const lone = shapes.length === 1 && children.length === 1;
   return ['g', {fill: 'none', stroke: INK, ...lineAttrs},
     ...children.map(([tag, a]) => closed(tag, a)
-      ? element(tag, a, {fill: INK})
-      : element(tag, a, {stroke: KNOCKOUT}))];
+      ? element(tag, a, lone ? {fill: INK} : {fill: INK, 'fill-opacity': SHADE})
+      : element(tag, a))];
 };
 
 // One hue per category, spread around the wheel in the order of the sets.
