@@ -105,4 +105,49 @@ await run('history', async browser => {
     await page.locator('[aria-label="Close"]').click();
     await page.locator('[data-wc="history-timeline"]').waitFor({state: 'detached'});
   });
+
+  // Changes whose versions the app can't read (data an older server wrote: a sort key
+  // `"~:y/srv1/"` read as a keyword, which a sorted map can't compare with the others).
+  const unreadable = '["^ ","~:nodes",["~#AVLMap",["^ ","FZ/srv1/","a","~:y/srv1/","b"]]]';
+  const openTimeMachine = () => page.locator('[aria-label="Time machine"]').click();
+  const closeTimeMachine = async () => {
+    await page.locator('[aria-label="Close"]').click();
+    await page.locator('[data-wc="history-timeline"]').waitFor({state: 'detached'});
+  };
+
+  await step('a version the app can\'t read is left out; the rest of the history shows', async () => {
+    let altered = 0;
+    await page.route('**/api/items.list-log', async route => {
+      const res = await route.fetch();
+      const body = await res.json();
+      for (const entry of body.slice(0, 2)) if (entry.item) { entry.item.data = unreadable; altered++; }
+      await route.fulfill({response: res, json: body});
+    });
+    try {
+      await openTimeMachine();
+      await page.locator('[data-wc="history-timeline"] [data-wc="history-segment"]').first().waitFor({timeout: 10000});
+      assert.ok(altered > 0, 'the log was altered');
+      assert.equal(await page.locator('[data-wc="history-unavailable"]').count(), 0);
+      assert.equal(await page.locator('[data-wc="time-machine-history-progress"]').getAttribute('aria-busy'), 'false', 'done loading');
+      await closeTimeMachine();
+    } finally {
+      await page.unroute('**/api/items.list-log');
+    }
+  });
+
+  await step('a history that can\'t be loaded says so, not loading for ever, and can be tried again', async () => {
+    await page.route('**/api/items.list-log', route => route.fulfill({status: 500, json: {error: 'internal', message: 'boom'}}));
+    try {
+      await openTimeMachine();
+      const notice = page.locator('[data-wc="history-unavailable"]');
+      await notice.waitFor({timeout: 10000});
+      assert.equal(await page.locator('[data-wc="time-machine-history-progress"]').getAttribute('aria-busy'), 'false', 'not loading');
+    } finally {
+      await page.unroute('**/api/items.list-log');
+    }
+    await page.getByRole('button', {name: 'Try again'}).click();
+    await page.locator('[data-wc="history-timeline"] [data-wc="history-segment"]').first().waitFor({timeout: 10000});
+    assert.equal(await page.locator('[data-wc="history-unavailable"]').count(), 0);
+    await closeTimeMachine();
+  });
 });

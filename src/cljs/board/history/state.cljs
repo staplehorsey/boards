@@ -238,7 +238,8 @@
                                (let [entries (->> (concat (:entries s) page)
                                                   (reduce (fn [m e] (assoc m (:ktag e) e)) (sorted-map))
                                                   vals vec)]
-                                 (assoc s :entries entries :loading? false :more? (>= (count page) page-size)))))]
+                                 (assoc s :entries entries :loading? false
+                                        :more? (>= (or (:count (meta page)) (count page)) page-size)))))]
       (cond-> db
         (and first-page? (seq page))
         (update-session pane-id #(assoc % :selected (:ktag (if (:reverse? %) (peek (:entries %)) (first (:entries %))))))))))
@@ -251,6 +252,17 @@
   (update-session db pane-id assoc :loading? false :unavailable? true :more? false))
 
 (flow/reg-event ::log-unavailable log-unavailable)
+
+(declare load-next-page)
+
+(defn retry-loading
+  "Tries the log again after it could not be fetched."
+  [db pane-id]
+  (if (:unavailable? (session db pane-id))
+    (-> db (update-session pane-id assoc :unavailable? false :more? true) (load-next-page pane-id))
+    db))
+
+(flow/reg-event ::retry-loading retry-loading)
 
 (defn- log-entry
   "A change as the server answers it, with its item read as a client item."
@@ -268,12 +280,27 @@
            :item (read-item item)
            :before (read-item before))))
 
+(defn- readable-entries
+  "The page's changes as the client reads them. A version that can't be read is
+  left out (and said in the console) rather than the whole log: the rest of
+  the history still shows. (The length is the page's, for its end.)"
+  [page]
+  (with-meta (into [] (keep (fn [entry]
+                              (try (log-entry entry)
+                                   (catch :default e
+                                     (js/console.warn "time machine: a version can't be read" (:ktag entry) e)
+                                     nil))))
+                   page)
+    {:count (count page)}))
+
 (defn- fetch-log-page!
   "Asks the server for a page of the log. Original: items.list-log."
   [file-id params pane-id]
   (-> (api/call! "items.list-log" (merge {:item-id file-id :limit page-size} params))
-      (.then (fn [page] (flow/dispatch ::log-page-loaded pane-id (mapv log-entry page))))
-      (.catch (fn [_] (flow/dispatch ::log-unavailable pane-id)))))
+      (.then (fn [page] (flow/dispatch ::log-page-loaded pane-id (readable-entries page))))
+      (.catch (fn [e]
+                (js/console.warn "time machine: the history can't be loaded" e)
+                (flow/dispatch ::log-unavailable pane-id)))))
 
 (defn load-next-page
   "Fetches the next page: before the oldest change held when looking back,

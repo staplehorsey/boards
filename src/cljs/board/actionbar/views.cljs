@@ -237,7 +237,7 @@
   Original: YYi (the track and how much is loaded) with JYi/IYi (the runs)."
   [pane-id ktags]
   ;; Until the whole log is in (or while it can't be read) a gel runs along the track.
-  (let [loading? (or (<sub ::history/loading? pane-id) (<sub ::history/unavailable? pane-id))
+  (let [loading? (<sub ::history/loading? pane-id)
         reverse? (<sub ::history/reverse-mode? pane-id)
         n (count ktags)
         index (zipmap ktags (range))
@@ -364,6 +364,15 @@
             (when hover
               ^{:key "hov"} [playhead {:x (x-of el (ktag-pos ktags hover reverse?))
                                        :class (css :background-color (v :bg-accent-purple) :opacity ".35")}])])]
+        (when (<sub ::history/unavailable? pane-id)
+          ;; (Not a gel that runs for ever: it says so, and can try again.)
+          [:div {:data-wc "history-unavailable"
+                 :class (css :position :absolute :inset 0 :display :flex :align-items :center :justify-content :center
+                             :gap "8px" :font-size "12px" :color (v :fg-subtle) :pointer-events :auto)}
+           "The history couldn't be loaded."
+           [:button {:type "button" :class (css :color (v :fg-accent-purple) :font-weight 500 :cursor :pointer)
+                     :on-click #(flow/dispatch ::history/retry-loading pane-id)}
+            "Try again"]])
         [change-card (assoc props :el el :ktags ktags :reverse? reverse?)]]])
     (finally (stop!))))
 

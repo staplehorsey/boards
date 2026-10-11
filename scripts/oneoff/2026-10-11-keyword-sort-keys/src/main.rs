@@ -1,8 +1,8 @@
-//! Rewrites items whose data has a sort key written as a transit keyword (`"~:4/srv1/"`) with
+//! Rewrites items (and the versions in their history) whose data has a sort key written as a transit keyword (`"~:4/srv1/"`) with
 //! that key as the string it is (`":4/srv1/"`). See README.md.
 //!
-//! stdin: one JSON object per line, `{"item", "workspace", "data"}` (select.sql).
-//! stdout: CSV `item,workspace,data` of the items that change, for apply.sql.
+//! stdin: one JSON object per line, `{"table", "key", "workspace", "data"}` (select.sql).
+//! stdout: CSV `table,key,workspace,data` of the rows that change, for apply.sql.
 //! stderr: how many were read and changed.
 
 use std::io::{BufRead, Write};
@@ -41,7 +41,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let row: serde_json::Value = serde_json::from_str(&line)?;
         read += 1;
-        let (Some(item), Some(workspace), Some(data)) = (row["item"].as_str(), row["workspace"].as_str(), row["data"].as_str()) else {
+        // (The key: an item's id, or a version's ktag, a number.)
+        let key = match &row["key"] {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Number(n) => n.to_string(),
+            _ => return Err(format!("unexpected row: {line}").into()),
+        };
+        let (Some(table), Some(workspace), Some(data)) = (row["table"].as_str(), row["workspace"].as_str(), row["data"].as_str()) else {
             return Err(format!("unexpected row: {line}").into());
         };
         if !has_keyword_key(data) {
@@ -49,12 +55,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let fixed = transit::encode(&transit::decode(data));
         if fixed != data {
-            writeln!(out, "{},{},{}", csv(item), csv(workspace), csv(&fixed))?;
+            writeln!(out, "{},{},{},{}", csv(table), csv(&key), csv(workspace), csv(&fixed))?;
             changed += 1;
         }
     }
     out.flush()?;
-    eprintln!("{read} items read, {changed} to repair");
+    eprintln!("{read} rows read, {changed} to repair");
     Ok(())
 }
 
