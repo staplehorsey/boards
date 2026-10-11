@@ -106,7 +106,7 @@ a width to keep one); a section made without a size around objects made in it fi
           json!({"board_id": id, "objects": {"type": "array", "items": object_schema()}}), &["board_id", "objects"]),
         t("update_objects", "Changes objects on a board: position, size, text, color, shape, a connector's ends, a link's address, an image's crop, which frame holds it, or any data key (patch). Answers their boxes and the layout_report for them.",
           json!({"board_id": id, "objects": {"type": "array", "items": update_schema()}}), &["board_id", "objects"]),
-        t("get_board", "A board's objects with their position, size, text, style and what is particular to their type (shape, connector ends and box, mind map level, card title, link address, image crop, ...), the board's bounds, and its layout_report (objects on top of each other, labels on labels or objects, connectors through objects, text out of its shape, objects out of their section). Add details: true for each object's full data.",
+        t("get_board", "A board's objects with their position, size, text, style and what is particular to their type (shape, connector ends and box, mind map level, card title, link address, image crop, ...), the board's bounds and regions (sections, diagrams, mind maps, loose objects, each with its box), and its layout_report (objects on top of each other, labels on labels or objects, connectors through objects, text out of its shape, objects out of their section). Add details: true for each object's full data.",
           json!({"board_id": id, "details": {"type": "boolean"}}), &["board_id"]),
         t("get_object", "One object (or any item) with its full data, as the client stores it (keys have a colon).", json!({"item_id": id}), &["item_id"]),
         t("delete_objects", "Deletes objects from a board (a stack takes its cards, a mind map node its branches).",
@@ -768,7 +768,7 @@ async fn get_board(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Va
         })
         .collect();
     Ok(json!({ "id": board, "title": item.title, "objects": list, "bounds": crate::agent_layout::bounds(&geos),
-               "layout_report": crate::agent_layout::report(&geos, None) }))
+               "regions": crate::agent_layout::regions(&geos), "layout_report": crate::agent_layout::report(&geos, None) }))
 }
 
 async fn get_object(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {

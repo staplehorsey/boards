@@ -530,6 +530,74 @@ pub fn bounds(geos: &[Geo]) -> Value {
     all.map(|r| r.json()).unwrap_or(Value::Null)
 }
 
+/// The board in a few regions, for an agent to see where things are and where
+/// there is room: each section with what is in it, each connected diagram,
+/// each mind map, and what is on its own; with its box and how many objects.
+pub fn regions(geos: &[Geo]) -> Value {
+    let by: HashMap<Uuid, &Geo> = geos.iter().map(|g| (g.id, g)).collect();
+    let mut seen: HashSet<Uuid> = HashSet::new();
+    let mut out = vec![];
+    let boxed = |ids: &[Uuid]| -> Option<Rect> { ids.iter().filter_map(|i| by.get(i).and_then(|g| g.rect)).reduce(|a, b| a.union(&b)) };
+    for s in geos.iter().filter(|g| g.container) {
+        let inside: Vec<Uuid> = geos.iter().filter(|g| g.parent == Some(s.id)).map(|g| g.id).collect();
+        seen.insert(s.id);
+        seen.extend(inside.iter().copied());
+        out.push(json!({ "kind": if s.title.is_some() || s.kind == "frame" { "section" } else { "frame" }, "id": s.id, "name": s.name(),
+                         "box": s.rect.map(|r| r.json()), "objects": inside.len() }));
+    }
+    // Mind maps, by their roots.
+    let root_of = |g: &Geo| -> Uuid {
+        let mut cur = g;
+        while let Some(p) = cur.parent.and_then(|p| by.get(&p)).filter(|p| p.kind == "mindmap") {
+            cur = p;
+        }
+        cur.id
+    };
+    let mut maps: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
+    for g in geos.iter().filter(|g| g.kind == "mindmap" && !seen.contains(&g.id)) {
+        maps.entry(root_of(g)).or_default().push(g.id);
+    }
+    for (root, ids) in &maps {
+        seen.extend(ids.iter().copied());
+        out.push(json!({ "kind": "mind map", "id": root, "name": by[root].name(), "box": boxed(ids).map(|r| r.json()), "objects": ids.len() }));
+    }
+    // Diagrams: objects joined by connectors.
+    let mut adj: HashMap<Uuid, Vec<(Uuid, Uuid)>> = HashMap::new();
+    for c in geos.iter().filter(|g| g.kind == "connector") {
+        if let (Some(f), Some(t)) = (c.from, c.to) {
+            adj.entry(f).or_default().push((t, c.id));
+            adj.entry(t).or_default().push((f, c.id));
+        }
+    }
+    for g in geos.iter().filter(|g| g.node() && adj.contains_key(&g.id)) {
+        if seen.contains(&g.id) {
+            continue;
+        }
+        let mut ids = vec![g.id];
+        seen.insert(g.id);
+        let mut k = 0;
+        let mut connectors = 0;
+        while k < ids.len() {
+            for (n, c) in adj.get(&ids[k]).cloned().unwrap_or_default() {
+                if seen.insert(c) {
+                    connectors += 1;
+                }
+                if !seen.contains(&n) && by.get(&n).is_some_and(|x| x.node()) {
+                    seen.insert(n);
+                    ids.push(n);
+                }
+            }
+            k += 1;
+        }
+        out.push(json!({ "kind": "diagram", "name": g.name(), "box": boxed(&ids).map(|r| r.json()), "objects": ids.len(), "connectors": connectors }));
+    }
+    let loose: Vec<Uuid> = geos.iter().filter(|g| g.node() && !seen.contains(&g.id)).map(|g| g.id).collect();
+    if !loose.is_empty() {
+        out.push(json!({ "kind": "loose objects", "box": boxed(&loose).map(|r| r.json()), "objects": loose.len() }));
+    }
+    json!(out)
+}
+
 // ---------------------------------------------------------------------------
 // Layered layout
 
@@ -1230,6 +1298,37 @@ mod tests {
                 assert!(!r.points.windows(2).any(|w| segment_hits(w[0], w[1], &rect)), "edge {i} runs through node {v}: {:?}", r.points);
             }
         }
+    }
+
+    fn obj(kind: &str, x: f64, y: f64, w: f64, h: f64) -> (Uuid, Value) {
+        (Uuid::new_v4(), json!({ ":object-type": format!(":{kind}"), ":rect": { ":x": x, ":y": y, ":width": w, ":height": h },
+                                 ":content": { "b": { ":tag": ":p", ":idx": "10", ":content": [kind] } } }))
+    }
+
+    #[test]
+    fn the_report_names_what_collides() {
+        let a = obj("shape", 0.0, 0.0, 192.0, 96.0);
+        let b = obj("shape", 100.0, 50.0, 192.0, 96.0);
+        let c = obj("shape", 0.0, 400.0, 192.0, 96.0);
+        let d = obj("shape", 0.0, 200.0, 192.0, 96.0);
+        // a -> c straight down, through d; its label "go" on d too.
+        let conn = (Uuid::new_v4(), json!({ ":object-type": ":connector", ":from-id": a.0.to_string(), ":to-id": c.0.to_string(),
+            ":from-rel": { ":rx": 0.5, ":ry": 1 }, ":to-rel": { ":rx": 0.5, ":ry": 0 }, ":connector-type": ":straight",
+            ":content": { "b": { ":tag": ":p", ":idx": "10", ":content": ["go"] } } }));
+        let geos = geometry(&[a.clone(), b.clone(), c.clone(), d.clone(), conn.clone()]);
+        let r = report(&geos, None);
+        assert_eq!(r["ok"], json!(false));
+        assert_eq!(r["overlaps"].as_array().unwrap().len(), 1);
+        assert_eq!(r["overlaps"][0]["a"], json!(a.0));
+        assert_eq!(r["connectors_through_objects"][0]["through"], json!(d.0));
+        assert!(r["label_collisions"].as_array().unwrap().iter().any(|l| l["on"] == json!(d.0)));
+        // Only what one call made: the others are counted, not listed.
+        let only_c: HashSet<Uuid> = [c.0].into();
+        let r = report(&geos, Some(&only_c));
+        assert_eq!(r["overlaps"].as_array().unwrap().len(), 0);
+        assert!(r["elsewhere_on_board"].as_u64().unwrap() >= 1);
+        let rs = regions(&geos);
+        assert!(rs.as_array().unwrap().iter().any(|r| r["kind"] == "diagram"));
     }
 
     #[test]
