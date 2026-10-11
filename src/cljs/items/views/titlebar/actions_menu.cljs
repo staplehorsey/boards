@@ -153,7 +153,7 @@
               :on-click #(portability/export! (:item-id item))}])
 
 (defn import-item
-  "Imports a `.boards` file (or a legacy backup) into folder `item`."
+  "Imports a `.boards` file into folder `item`."
   [item]
   (when (<sub :items.state.access/can-write-content? (:item-id item))
     [menu-item {:title "Import into folder…"

@@ -1,0 +1,13 @@
+# A one-off tool, run by hand (README.md). Not part of the server's build.
+[package]
+name = "keyword-sort-keys"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+
+# Standalone: no workspace above it.
+[workspace]
