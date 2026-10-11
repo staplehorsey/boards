@@ -849,8 +849,7 @@ what the client's codec (`src/cljs/local/boards_file.cljs`) writes and reads.
   folder with everything in it, or the whole workspace (everything under its
   sections). Deleted and trashed items are left out. The uploads the items
   refer to go in `assets/<asset-id>`.
-- **Import** (members): a `.boards` file or a legacy `boards-backup-v1`
-  backup, as the request body (up to 1 GB). Only content is imported:
+- **Import** (members): a `.boards` file, as the request body (up to 1 GB). Only content is imported:
   folders, boards, objects, comments, task containers and templates. Every
   item id and asset id gets a fresh one, inside item data too (connector
   ends, task containers…), so importing twice makes two copies. Uploads are

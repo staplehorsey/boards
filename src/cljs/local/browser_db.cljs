@@ -1,10 +1,7 @@
 (ns local.browser-db
   "On-device storage: IndexedDB database `boards-browser-v1` with two stores,
   `state` (the library document under key \"document\") and `assets` (binary
-  uploads by id). Shares its layout with the service worker (public/sw.js).
-
-  On first open, a library found in an earlier `*-browser-v1` database is
-  copied in. The earlier database is left in place as a recovery copy.")
+  uploads by id). Shares its layout with the service worker (src/html/sw.js).")
 
 (def database-name "boards-browser-v1")
 
@@ -38,51 +35,10 @@
        (set! (.-onabort tx) fail)
        (operation tx #(vreset! result %))))))
 
-(defn- read-library [^js db]
-  (let [tx (.transaction db #js ["state" "assets"])]
-    (-> (js/Promise.all #js [(request->promise (.get (.objectStore tx "state") "document"))
-                             (request->promise (.getAllKeys (.objectStore tx "assets")))
-                             (request->promise (.getAll (.objectStore tx "assets")))])
-        (.then (fn [[doc ks vs]] {:document doc :keys ks :values vs})))))
-
-(defn- migrate
-  "Copies the newest library from earlier on-device databases, discovered by
-  schema, when this database has no document yet."
-  [^js db]
-  (-> (transaction db ["state"] "readonly" (fn [tx done] (-> (request->promise (.get (.objectStore tx "state") "document")) (.then done))))
-      (.then
-       (fn [current]
-         (if (or current (not (.-databases js/indexedDB)))
-           db
-           (-> (js/indexedDB.databases)
-               (.then (fn [entries]
-                        (js/Promise.all
-                         (for [^js entry entries
-                               :let [name (.-name entry)]
-                               :when (and name (not= name database-name) (.endsWith name "-browser-v1"))]
-                           (-> (request->promise (js/indexedDB.open name))
-                               (.then (fn [^js previous]
-                                        (if (and (.contains (.-objectStoreNames previous) "state")
-                                                 (.contains (.-objectStoreNames previous) "assets"))
-                                          (-> (read-library previous) (.finally #(.close previous)))
-                                          (do (.close previous) nil)))))))))
-               (.then (fn [copies]
-                        (let [copies (->> copies (filter #(valid-document? (:document %)))
-                                          (sort-by #(- (or (.-revision ^js (:document %)) 0))))]
-                          (if (empty? copies)
-                            db
-                            (-> (transaction db ["state" "assets"] "readwrite"
-                                             (fn [^js tx _]
-                                               (.put (.objectStore tx "state") (:document (first copies)) "document")
-                                               (doseq [{:keys [keys values]} copies
-                                                       [k v] (map vector keys values)]
-                                                 (.put (.objectStore tx "assets") v k))))
-                                (.then (constantly db)))))))))))))
-
 (defonce ^:private database (atom nil))
 
 (defn- db []
-  (or @database (reset! database (-> (open-db database-name) (.then migrate)))))
+  (or @database (reset! database (open-db database-name))))
 
 (defn get-value [store key]
   (-> (db) (.then #(transaction % [store] "readonly"
@@ -143,11 +99,3 @@
                                                          (.push result #js {:id (.-key cursor) :blob (.-value cursor)}))
                                                        (.continue cursor))
                                                    (done result))))))))))
-
-(defn restore
-  "Replaces the document and adds `assets` (#js [{:id :blob}]) in one transaction."
-  [doc assets]
-  (-> (db) (.then #(transaction % ["state" "assets"] "readwrite"
-                                (fn [^js tx _]
-                                  (.put (.objectStore tx "state") doc "document")
-                                  (doseq [^js asset assets] (.put (.objectStore tx "assets") (.-blob asset) (.-id asset))))))))

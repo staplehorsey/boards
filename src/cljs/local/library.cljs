@@ -69,47 +69,15 @@
 (defn- user-items [db]
   (mapcat (comp vals :items :woc) (vals (:user-items db))))
 
-(defn- board-subtree
-  "Items to keep when exporting one board: the board, its descendants, its
-  ancestors, and the My boards section."
-  [items board-id]
-  (let [by-id (into {} (map (juxt :item-id identity)) items)
-        descendants (loop [keep #{board-id}]
-                      (let [more (into keep (keep (fn [{:keys [item-id parent-id]}] (when (keep parent-id) item-id))) items)]
-                        (if (= more keep) keep (recur more))))
-        ancestors (take-while some? (iterate #(:parent-id (by-id %)) (:parent-id (by-id board-id))))]
-    (-> descendants (into (filter by-id ancestors)) (conj folder-id))))
-
 (defn snapshot
-  "The persisted form of the library in `db`; with `board-id`, only that
-  board (for single-board backups)."
-  ([db revision] (snapshot db revision nil))
-  ([db revision board-id]
-   (let [all (items/all-items db)
-         keep (when board-id (board-subtree all board-id))
-         items (if keep (filter #(keep (:item-id %)) all) all)
-         user-items (cond->> (user-items db)
-                      keep (filter #(or (keep (:item-id %)) (= workspace-id (:item-id %)))))]
-     {:format 1
-      :userData (transit/write (vec user-items))
-      :revision revision
-      :selected (str (or board-id (get-in db [:items.state.select/selected-item-id])))
-      :preferences (transit/write (get-in db [:user :data] {}))
-      :data (transit/write (mapv items.model/persisted items))})))
-
-(defn validate-snapshot!
-  "Throws unless `doc` (a JS object) is a library snapshot this app can open."
-  [^js doc]
-  (when-not (and doc (= 1 (.-format doc)) (string? (.-data doc)))
-    (throw (js/Error. "Invalid backup document")))
-  (let [items (transit/read (.-data doc))]
-    (when (or (empty? items) (some #(not (and (:item-id %) (:item-type %))) items))
-      (throw (js/Error. "Invalid backup items")))
-    (when-not (some #(and (= (str (:item-id %)) (.-selected doc))
-                          (or (= :board (get-in % [:data :file-type])) (#{:folder :multipage :section :trash} (:item-type %))))
-                    items)
-      (throw (js/Error. "Selected board is missing")))
-    true))
+  "The persisted form of the library in `db`."
+  [db revision]
+  {:format 1
+   :userData (transit/write (vec (user-items db)))
+   :revision revision
+   :selected (str (get-in db [:items.state.select/selected-item-id]))
+   :preferences (transit/write (get-in db [:user :data] {}))
+   :data (transit/write (mapv items.model/persisted (items/all-items db)))})
 
 (defonce ^:private revision (atom 0))
 (defonce ^:private ready? (atom false))

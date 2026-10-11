@@ -12,9 +12,6 @@
 //! assets/<id>     uploaded files
 //! ```
 //!
-//! The old local backups (`boards-backup-v1`: JSON with the library as one
-//! transit document and base64 assets) import too.
-//!
 //! - `POST /api/workspace.export` (`{params: {workspace-id | item-id}}`, or
 //!   the same as query parameters) answers the file.
 //! - `POST /api/workspace.import?workspace-id=…&parent-id=…` takes the file as
@@ -31,7 +28,6 @@ use axum::extract::{Query, State};
 use axum::http::header;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
-use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -124,12 +120,10 @@ fn now_iso() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-/// The contents of a `.boards` file, or of a legacy `boards-backup-v1` JSON
-/// backup.
+/// The contents of a `.boards` file.
 pub fn decode(bytes: &[u8]) -> ApiResult<Contents> {
     if !bytes.starts_with(b"PK") {
-        let v: Value = serde_json::from_slice(bytes).map_err(|_| bad("Not a .boards file"))?;
-        return decode_legacy(&v);
+        return Err(bad("Not a .boards file"));
     }
     let mut zip = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| bad("Not a .boards file (no zip directory)"))?;
     let mut entries: HashMap<String, Vec<u8>> = HashMap::new();
@@ -188,53 +182,6 @@ fn raw_map(v: &Value) -> Option<Vec<(&str, &Value)>> {
         return None;
     }
     Some(a[1..].chunks(2).filter_map(|kv| Some((kv[0].as_str()?, kv.get(1)?))).collect())
-}
-
-fn raw_uuid(v: &Value) -> Option<Uuid> {
-    v.as_str().and_then(|s| Uuid::parse_str(s.strip_prefix("~u").unwrap_or(s)).ok())
-}
-
-fn decode_legacy(backup: &Value) -> ApiResult<Contents> {
-    let format = backup["format"].as_str().unwrap_or_default();
-    let doc = backup["document"]["data"].as_str();
-    if !format.ends_with("-backup-v1") || doc.is_none() || !backup["assets"].is_array() {
-        return Err(bad("Unrecognized backup"));
-    }
-    let raw: Value = serde_json::from_str(doc.unwrap_or_default()).map_err(|_| bad("Damaged backup"))?;
-    // The library is one transit document: write its cache out, so each
-    // item's data stands on its own.
-    let full = transit::uncache(&raw);
-    let mut items = vec![];
-    for it in full.as_array().into_iter().flatten() {
-        let Some(m) = raw_map(it) else { continue };
-        let get = |k: &str| m.iter().find(|(key, _)| *key == k).map(|(_, v)| *v);
-        let (Some(id), Some(ty)) = (get("~:item-id").and_then(raw_uuid), get("~:item-type").and_then(Value::as_str)) else {
-            continue;
-        };
-        let data = get("~:data").map(Value::to_string).unwrap_or_else(|| "[\"^ \"]".into());
-        items.push(Entry {
-            item_id: id,
-            parent_id: get("~:parent-id").and_then(raw_uuid),
-            item_type: ty.strip_prefix("~:").unwrap_or(ty).to_string(),
-            title: title_of(&data),
-            created: None,
-            data,
-            deleted: get("~:deleted").is_some_and(|v| !v.is_null()),
-        });
-    }
-    let assets = backup["assets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|a| {
-            Some(Asset {
-                id: a["id"].as_str()?.to_string(),
-                content_type: a["type"].as_str().unwrap_or_default().to_string(),
-                bytes: base64::engine::general_purpose::STANDARD.decode(a["data"].as_str()?).ok()?,
-            })
-        })
-        .collect();
-    Ok(Contents { manifest: json!({ "format": format, "scope": "library" }), items, assets })
 }
 
 /// A board's or folder's title, from its transit data.
@@ -546,7 +493,7 @@ pub async fn export(st: &AppState, user: &CurrentUser, workspace: Option<Uuid>, 
 // ---------------------------------------------------------------------------
 // Import
 
-/// Imports `.boards` file (or legacy backup) `bytes` into `workspace`, as
+/// Imports `.boards` file `bytes` into `workspace`, as
 /// copies under `parent` (a folder; the workspace's "My boards" when none).
 pub async fn import(st: &AppState, user: &CurrentUser, workspace: Option<Uuid>, parent: Option<Uuid>, bytes: &[u8]) -> ApiResult<Value> {
     let db = &st.db;
@@ -730,20 +677,6 @@ mod tests {
         assert!(copies[1].data.contains(&format!("\"https://new.example/assets/{new_asset}\"")), "{}", copies[1].data);
         assert!(copies[2].data.contains(&format!("~u{}", copies[1].item_id)));
         assert!(copies[2].data.contains(&format!("\"https://new.example/assets/{new_thumb}\"")), "{}", copies[2].data);
-    }
-
-    #[test]
-    fn reads_legacy_backups() {
-        let doc = r#"[["^ ","~:item-id","~u11111111-1111-4111-8111-111111111111","~:item-type","~:section","~:data",["^ ","~:name","My boards"]],["^ ","^0","~u22222222-2222-4222-8222-222222222222","~:parent-id","~u11111111-1111-4111-8111-111111111111","^1","~:file","^3",["^ ","~:title","Old"]],["^ ","^0","~u33333333-3333-4333-8333-333333333333","^5","~u22222222-2222-4222-8222-222222222222","^1","~:object","^3",["^ ","~:removed",true]]]"#;
-        let backup = json!({"format": "boards-backup-v1", "document": {"data": doc}, "assets": [{"id": "x", "type": "text/plain", "data": "aGk="}]});
-        let c = decode(backup.to_string().as_bytes()).unwrap();
-        assert_eq!(c.items.len(), 3);
-        assert_eq!(c.items[1].title, "Old");
-        assert_eq!(c.items[1].data, r#"["^ ","~:title","Old"]"#);
-        assert_eq!(c.assets[0].bytes, b"hi");
-        let content = content_items(c.items);
-        assert_eq!(content.len(), 1);
-        assert_eq!(content[0].item_type, "file");
     }
 
     #[test]
