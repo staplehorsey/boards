@@ -293,137 +293,40 @@ fn connected(fc: &Flowchart) -> bool {
     seen.len() == fc.nodes.len()
 }
 
-/// A node's size: wide enough for its text.
+/// A node's size: its shape's, grown to its text as the client grows it
+/// (agent_text::fit_shape, by the board font's measures).
 fn node_size(n: &Node) -> (f64, f64) {
-    let longest = n.text.lines().map(|l| l.chars().count()).max().unwrap_or(1) as f64;
-    let lines = n.text.lines().count().max(1) as f64;
-    let w = (longest * 9.0 + 48.0).clamp(120.0, 360.0);
-    let h = (lines * 22.0 + 36.0).max(64.0);
-    match n.shape {
-        "diamond" => (w * 1.35, h * 1.5),
-        "ellipse" | "hexagon" => (w * 1.15, h * 1.2),
-        _ => (w, h),
-    }
+    crate::agent_text::fit_shape(n.shape, &n.text, 18.0, None, None, crate::agent::shape_size(n.shape))
 }
 
-/// Positions (top-left x, y, width, height) for each node: layers along the
-/// direction by longest path from the starts (links back up a cycle don't
-/// count), ordered in each layer by their neighbours' places.
-pub fn layout(fc: &Flowchart) -> HashMap<String, (f64, f64, f64, f64)> {
-    let ids: Vec<&str> = fc.nodes.iter().map(|n| n.id.as_str()).collect();
-    let index: HashMap<&str, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-    // Back edges by a depth-first walk in the written order.
-    let mut out: Vec<Vec<usize>> = vec![vec![]; ids.len()];
-    for e in &fc.edges {
-        if let (Some(&a), Some(&b)) = (index.get(e.from.as_str()), index.get(e.to.as_str())) {
-            if a != b {
-                out[a].push(b);
-            }
-        }
-    }
-    let mut state = vec![0u8; ids.len()];
-    let mut forward: Vec<(usize, usize)> = vec![];
-    fn dfs(v: usize, out: &Vec<Vec<usize>>, state: &mut Vec<u8>, forward: &mut Vec<(usize, usize)>) {
-        state[v] = 1;
-        for &w in &out[v] {
-            if state[w] == 1 {
-                continue; // back edge
-            }
-            forward.push((v, w));
-            if state[w] == 0 {
-                dfs(w, out, state, forward);
-            }
-        }
-        state[v] = 2;
-    }
-    for v in 0..ids.len() {
-        if state[v] == 0 {
-            dfs(v, &out, &mut state, &mut forward);
-        }
-    }
-    // Longest path layers.
-    let mut layer = vec![0usize; ids.len()];
-    for _ in 0..ids.len() {
-        let mut changed = false;
-        for &(a, b) in &forward {
-            if layer[b] < layer[a] + 1 {
-                layer[b] = layer[a] + 1;
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
-    let depth = layer.iter().copied().max().unwrap_or(0) + 1;
-    let mut layers: Vec<Vec<usize>> = vec![vec![]; depth];
-    for v in 0..ids.len() {
-        layers[layer[v]].push(v);
-    }
-    // Order by the mean place of the neighbours in the layer before, a few sweeps.
-    let mut pos = vec![0f64; ids.len()];
-    for l in &layers {
-        for (i, &v) in l.iter().enumerate() {
-            pos[v] = i as f64;
-        }
-    }
-    for _ in 0..4 {
-        for l in 1..depth {
-            let mut keyed: Vec<(f64, usize)> = layers[l]
-                .iter()
-                .map(|&v| {
-                    let preds: Vec<f64> = forward.iter().filter(|(_, b)| *b == v).map(|(a, _)| pos[*a]).collect();
-                    (if preds.is_empty() { pos[v] } else { preds.iter().sum::<f64>() / preds.len() as f64 }, v)
-                })
-                .collect();
-            keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-            layers[l] = keyed.into_iter().map(|(_, v)| v).collect();
-            for (i, &v) in layers[l].iter().enumerate() {
-                pos[v] = i as f64;
-            }
-        }
-    }
+/// Positions (top-left x, y, width, height) for each node, and a route for
+/// each edge: a layered layout in the diagram's direction
+/// (agent_layout::layered), each link's label given room of its own.
+pub fn layout(fc: &Flowchart) -> (HashMap<String, (f64, f64, f64, f64)>, Vec<Option<crate::agent_layout::Route>>) {
+    let index: HashMap<&str, usize> = fc.nodes.iter().enumerate().map(|(i, n)| (n.id.as_str(), i)).collect();
     let sizes: Vec<(f64, f64)> = fc.nodes.iter().map(node_size).collect();
-    let vertical = matches!(fc.direction.as_str(), "TD" | "TB" | "BT" | "");
-    let (gap_along, gap_across) = (90.0, 60.0);
-    let mut placed = HashMap::new();
-    // Each layer's thickness along the flow, and the widest layer across it.
-    let thickness: Vec<f64> = layers.iter().map(|l| l.iter().map(|&v| if vertical { sizes[v].1 } else { sizes[v].0 }).fold(0.0, f64::max)).collect();
-    let spans: Vec<f64> = layers
+    let edges: Vec<crate::agent_layout::LEdge> = fc
+        .edges
         .iter()
-        .map(|l| l.iter().map(|&v| if vertical { sizes[v].0 } else { sizes[v].1 }).sum::<f64>() + gap_across * (l.len().saturating_sub(1)) as f64)
+        .map(|e| crate::agent_layout::LEdge {
+            from: index.get(e.from.as_str()).copied().unwrap_or(0),
+            to: index.get(e.to.as_str()).copied().unwrap_or(0),
+            label: (!e.text.is_empty()).then(|| crate::agent_text::label_size(&e.text)),
+        })
         .collect();
-    let widest = spans.iter().copied().fold(0.0, f64::max);
-    let mut along = 0.0;
-    for (li, l) in layers.iter().enumerate() {
-        let mut across = (widest - spans[li]) / 2.0;
-        for &v in l {
-            let (w, h) = sizes[v];
-            let (size_across, size_along) = if vertical { (w, h) } else { (h, w) };
-            let offset_along = along + (thickness[li] - size_along) / 2.0;
-            let (x, y) = if vertical { (across, offset_along) } else { (offset_along, across) };
-            placed.insert(ids[v].to_string(), (x, y, w, h));
-            across += size_across + gap_across;
-        }
-        along += thickness[li] + gap_along;
-    }
-    // BT and RL run the other way.
-    let total_along = along - gap_along;
-    if fc.direction == "BT" || fc.direction == "RL" {
-        for r in placed.values_mut() {
-            if fc.direction == "BT" {
-                r.1 = total_along - r.1 - r.3;
-            } else {
-                r.0 = total_along - r.0 - r.2;
-            }
-        }
-    }
-    placed
+    let dir = match fc.direction.as_str() {
+        "" | "TD" => "TB",
+        d => d,
+    };
+    let tips: Vec<bool> = fc.nodes.iter().map(|n| crate::agent_layout::tip_shape(n.shape)).collect();
+    let (ps, routes) = crate::agent_layout::layered_with(&sizes, &tips, &edges, dir);
+    let placed = fc.nodes.iter().enumerate().map(|(i, n)| (n.id.clone(), (ps[i].0, ps[i].1, sizes[i].0, sizes[i].1))).collect();
+    (placed, routes)
 }
 
 /// The add_objects input for a flowchart centered on (cx, cy).
 pub fn flowchart_objects(fc: &Flowchart, cx: f64, cy: f64) -> Vec<Value> {
-    let placed = layout(fc);
+    let (placed, routes) = layout(fc);
     let (mut minx, mut miny, mut maxx, mut maxy) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     for (x, y, w, h) in placed.values() {
         minx = minx.min(*x);
@@ -431,7 +334,7 @@ pub fn flowchart_objects(fc: &Flowchart, cx: f64, cy: f64) -> Vec<Value> {
         maxx = maxx.max(x + w);
         maxy = maxy.max(y + h);
     }
-    let (dx, dy) = (cx - (minx + maxx) / 2.0, cy - (miny + maxy) / 2.0);
+    let (dx, dy) = ((cx - (minx + maxx) / 2.0).round(), (cy - (miny + maxy) / 2.0).round());
     let r = |id: &str| format!("n:{id}");
     let mut objs = vec![];
     // Subgraphs first (sections), around their nodes.
@@ -445,7 +348,7 @@ pub fn flowchart_objects(fc: &Flowchart, cx: f64, cy: f64) -> Vec<Value> {
         let x1 = rects.iter().map(|r| r.0 + r.2).fold(f64::MIN, f64::max) + 30.0;
         let y1 = rects.iter().map(|r| r.1 + r.3).fold(f64::MIN, f64::max) + 30.0;
         objs.push(json!({ "type": "section", "ref": format!("g:{i}"), "text": title,
-                          "x": x0 + dx, "y": y0 + dy, "width": x1 - x0, "height": y1 - y0 }));
+                          "x": x0 + dx, "y": y0 + dy, "width": (x1 - x0).max(crate::agent_text::title_width(title) + 16.0), "height": y1 - y0 }));
     }
     for n in &fc.nodes {
         let (x, y, w, h) = placed[&n.id];
@@ -456,7 +359,7 @@ pub fn flowchart_objects(fc: &Flowchart, cx: f64, cy: f64) -> Vec<Value> {
         }
         objs.push(o);
     }
-    for e in &fc.edges {
+    for (e, route) in fc.edges.iter().zip(routes) {
         let mut o = json!({ "type": "connector", "from": r(&e.from), "to": r(&e.to),
                             "to_endpoint": if e.head { "arrow" } else { "none" } });
         if e.tail {
@@ -464,6 +367,13 @@ pub fn flowchart_objects(fc: &Flowchart, cx: f64, cy: f64) -> Vec<Value> {
         }
         if !e.text.is_empty() {
             o["text"] = json!(e.text);
+        }
+        if let Some(rt) = route {
+            o["_route"] = json!({
+                "from_rel": [rt.from_rel.0, rt.from_rel.1], "to_rel": [rt.to_rel.0, rt.to_rel.1],
+                "runs": rt.runs.iter().map(|(a, v)| json!([a.to_string(), if *a == 'x' { v + dx } else { v + dy }])).collect::<Vec<_>>(),
+                "label_at": rt.label_rel,
+            });
         }
         objs.push(o);
     }
@@ -664,7 +574,7 @@ mod tests {
     #[test]
     fn flowcharts_lay_out_in_layers_without_overlaps() {
         let fc = parse_flowchart("graph TD\nA-->B\nA-->C\nB-->D\nC-->D\nD-->A").unwrap();
-        let p = layout(&fc);
+        let (p, _) = layout(&fc);
         assert!(p["A"].1 < p["B"].1 && p["B"].1 < p["D"].1, "down the layers, the cycle back left out");
         assert!((p["B"].1 - p["C"].1).abs() < 1.0);
         let (b, c) = (p["B"], p["C"]);

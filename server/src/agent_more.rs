@@ -225,10 +225,10 @@ async fn add_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<
     if objs.iter().any(|o| matches!(o["type"].as_str(), Some("card") | Some("stack"))) {
         ensure_container(st, &mut ctx).await?;
     }
-    let mut writes: Vec<ItemWrite> = vec![];
+    let mut made_all: Vec<(usize, Made)> = vec![];
     let mut made_ids = vec![];
     let mut refs = serde_json::Map::new();
-    for o in &objs {
+    for (oi, o) in objs.iter().enumerate() {
         let made: Vec<Made> = agent::build(o, &mut ctx, st, user).await?;
         for (i, m) in made.iter().enumerate() {
             ctx.placed.insert(m.id, placed_of(&m.data));
@@ -238,10 +238,15 @@ async fn add_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<
                     refs.insert(name.to_string(), json!(m.id));
                 }
             }
-            writes.push(ItemWrite { restore: false, item_id: m.id, parent_id: Some(board), item_type: "object".into(), data: transit::encode(&m.data), title: String::new(), deleted: false });
         }
-        made_ids.push(json!({ "id": made.first().map(|m| m.id), "type": o["type"], "ids": made.iter().map(|m| m.id).collect::<Vec<_>>() }));
+        made_ids.push((oi, made.iter().map(|m| m.id).collect::<Vec<_>>()));
+        made_all.extend(made.into_iter().map(|m| (oi, m)));
     }
+    fit_sections(&objs, &mut made_all);
+    let writes: Vec<ItemWrite> = made_all
+        .iter()
+        .map(|(_, m)| ItemWrite { restore: false, item_id: m.id, parent_id: Some(board), item_type: "object".into(), data: transit::encode(&m.data), title: String::new(), deleted: false })
+        .collect();
     let mut all: Vec<ItemWrite> = vec![];
     if let Some(nd) = ctx.board_data_changed.take() {
         all.push(ItemWrite { restore: false, item_id: b.item_id, parent_id: b.parent_id, item_type: b.item_type.clone(), data: transit::encode(&nd), title: b.title.clone(), deleted: false });
@@ -250,7 +255,79 @@ async fn add_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<
     all.extend(writes);
     billing::check_object_limit(st, b.workspace_id, &all).await?;
     items::write(&st.db, &st.hub, b.workspace_id, user.user_id, all, None).await?;
-    Ok(json!({ "objects": made_ids, "ids": made_ids.iter().filter_map(|m| m["id"].as_str().map(|s| json!(s))).collect::<Vec<_>>(), "refs": refs }))
+    // What was made, where it is (sized to its text), and what of it collides with what.
+    let existing: Vec<(Uuid, Value)> = items::children(&st.db, board).await?.into_iter().filter(|i| i.item_type == "object").map(|i| (i.item_id, transit::decode(&i.data))).collect();
+    let geos = crate::agent_layout::geometry(&existing);
+    let boxes: HashMap<Uuid, Value> = geos.iter().map(|g| (g.id, box_of(g))).collect();
+    let focus: std::collections::HashSet<Uuid> = made_all.iter().map(|(_, m)| m.id).collect();
+    let objects: Vec<Value> = made_ids
+        .iter()
+        .map(|(oi, ids)| {
+            let mut v = json!({ "id": ids.first(), "type": objs[*oi]["type"], "ids": ids });
+            if let Some(r) = objs[*oi]["ref"].as_str() {
+                v["ref"] = json!(r);
+            }
+            if let Some(bx) = ids.first().and_then(|i| boxes.get(i)) {
+                v["box"] = bx.clone();
+            }
+            if ids.len() > 1 {
+                v["parts"] = json!(ids[1..].iter().filter_map(|i| boxes.get(i).map(|bx| json!({ "id": i, "box": bx }))).collect::<Vec<_>>());
+            }
+            v
+        })
+        .collect();
+    Ok(json!({ "objects": objects, "ids": made_ids.iter().filter_map(|(_, ids)| ids.first().map(|i| json!(i))).collect::<Vec<_>>(), "refs": refs,
+               "layout_report": crate::agent_layout::report(&geos, Some(&focus)), "board_bounds": crate::agent_layout::bounds(&geos) }))
+}
+
+/// An object's box as tools answer it: its rect, a connector's label and the
+/// bounds of its line.
+pub fn box_of(g: &crate::agent_layout::Geo) -> Value {
+    match g.rect {
+        Some(r) => r.json(),
+        None if g.path.len() >= 2 => {
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for (x, y) in &g.path {
+                x0 = x0.min(*x);
+                y0 = y0.min(*y);
+                x1 = x1.max(*x);
+                y1 = y1.max(*y);
+            }
+            let mut v = crate::agent_layout::Rect::new(x0, y0, x1 - x0, y1 - y0).json();
+            if let Some(l) = g.label {
+                v["label"] = l.json();
+            }
+            v
+        }
+        None => Value::Null,
+    }
+}
+
+/// A section made without a size, around objects made in it in the same call,
+/// is fitted to them: 40 of room around them (and as wide as its title).
+fn fit_sections(objs: &[Value], made: &mut [(usize, Made)]) {
+    let sections: Vec<(usize, Uuid)> = made
+        .iter()
+        .enumerate()
+        .filter(|(_, (oi, m))| m.data[":section"].as_bool() == Some(true) && objs[*oi]["width"].is_null() && objs[*oi]["height"].is_null())
+        .map(|(i, (_, m))| (i, m.id))
+        .collect();
+    for (i, id) in sections {
+        let me = id.to_string();
+        let mut bbox: Option<crate::agent_layout::Rect> = None;
+        for (_, m) in made.iter() {
+            if m.data[":parent-object-id"].as_str() == Some(me.as_str()) {
+                if let Some(r) = crate::agent_layout::rect_of(&m.data) {
+                    bbox = Some(bbox.map_or(r, |b| b.union(&r)));
+                }
+            }
+        }
+        let Some(bb) = bbox else { continue };
+        let d = &mut made[i].1.data;
+        let title = d[":text"].as_str().map(crate::agent_text::title_width).unwrap_or(0.0);
+        let pad = 40.0;
+        d[":rect"] = json!({ ":x": bb.x - pad, ":y": bb.y - pad, ":width": (bb.w + 2.0 * pad).max(title + 16.0), ":height": bb.h + 2.0 * pad });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -577,7 +654,22 @@ async fn get_board(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Va
     let details = opt_arg::<bool>(a, "details")?.unwrap_or(false);
     let mut objects: Vec<Item> = items::children(&st.db, board).await?.into_iter().filter(|i| i.item_type == "object").collect();
     objects.sort_by_key(|i| order_of(&transit::decode(&i.data)));
-    Ok(json!({ "id": board, "title": item.title, "objects": objects.iter().map(|i| summarize(i, details)).collect::<Vec<_>>() }))
+    let decoded: Vec<(Uuid, Value)> = objects.iter().map(|i| (i.item_id, transit::decode(&i.data))).collect();
+    let geos = crate::agent_layout::geometry(&decoded);
+    let by_id: HashMap<Uuid, &crate::agent_layout::Geo> = geos.iter().map(|g| (g.id, g)).collect();
+    let list: Vec<Value> = objects
+        .iter()
+        .map(|i| {
+            let mut o = summarize(i, details);
+            // A connector's line and label, where they are drawn (or will be).
+            if let Some(g) = by_id.get(&i.item_id).filter(|g| g.kind == "connector") {
+                o["box"] = box_of(g);
+            }
+            o
+        })
+        .collect();
+    Ok(json!({ "id": board, "title": item.title, "objects": list, "bounds": crate::agent_layout::bounds(&geos),
+               "layout_report": crate::agent_layout::report(&geos, None) }))
 }
 
 async fn get_object(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {

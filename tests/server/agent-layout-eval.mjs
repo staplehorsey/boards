@@ -7,20 +7,21 @@
 // connectors through objects, near-miss alignment, objects out of their
 // section, titles wider than their section; and how many objects a touch would
 // still change (`unsettled`), and how many the server's stored geometry gets
-// wrong (`stored≠drawn`, what get_board tells the agent).
+// wrong once it is drawn (`stored≠drawn`, what get_board tells the agent), and
+// before any browser has drawn it (`estimate≠drawn`, what add_objects answers).
 //
-//   BOARDS_URL=http://localhost:8912 node tests/server/agent-layout-eval.mjs [--out DIR] [--variants naive,tools] [--tasks a,b]
+//   BOARDS_URL=http://localhost:8912 node tests/server/agent-layout-eval.mjs [--out DIR] [--variants naive,fix,tools] [--tasks a,b]
 //
 // Writes DIR/<variant>-<task>.png and DIR/results.json; prints a table.
 import {mkdirSync, writeFileSync} from 'node:fs';
 import {BASE, api, login, run, waitFor} from './lib.mjs';
 import {score, storedMismatch} from './agent-layout/metrics.mjs';
-import {naive, tools, TASKS} from './agent-layout/tasks.mjs';
+import {fix, naive, tools, TASKS} from './agent-layout/tasks.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name, d) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : d; };
 const OUT = opt('out', 'target/agent-layout');
-const VARIANTS = opt('variants', 'naive,tools').split(',');
+const VARIANTS = opt('variants', 'naive,fix,tools').split(',');
 const ONLY = opt('tasks', TASKS.join(',')).split(',');
 mkdirSync(OUT, {recursive: true});
 
@@ -61,8 +62,10 @@ await run('agent layout eval', async browser => {
   for (const variant of VARIANTS) for (const task of ONLY) {
     const board = (await mcp('create_board', {workspace_id: workspace, title: `${variant} ${task}`})).id;
     const started = Date.now();
-    await (variant === 'naive' ? naive : tools)[task](mcp, board, has);
+    await ({naive, fix, tools})[variant][task](mcp, board, has);
     const callMs = Date.now() - started;
+    // What the server told the agent before any browser drew the board.
+    const estimated = (await mcp('get_board', {board_id: board})).objects;
     await page.goto(`${BASE}/?item=${board}`);
     await page.waitForFunction(() => window.__boards?.connected(), null, {timeout: 20000});
     // Drawn, and whatever the client writes back written.
@@ -80,13 +83,14 @@ await run('agent layout eval', async browser => {
     const stored = (await mcp('get_board', {board_id: board})).objects;
     const s = score(geometry);
     const mismatch = storedMismatch(stored, geometry);
-    results.push({variant, task, board, callMs, counts: {...s.counts, unsettled: unsettled.length, storedMismatch: mismatch.length},
-      details: {...s.details, unsettled: unsettled.map(u => `${u.type} "${(u.text || '').slice(0, 24)}"`), storedMismatch: mismatch}});
+    const estimate = storedMismatch(estimated, geometry);
+    results.push({variant, task, board, callMs, counts: {...s.counts, unsettled: unsettled.length, storedMismatch: mismatch.length, estimateMismatch: estimate.length},
+      details: {...s.details, unsettled: unsettled.map(u => `${u.type} "${(u.text || '').slice(0, 24)}"`), storedMismatch: mismatch, estimateMismatch: estimate}});
   }
 });
 
 writeFileSync(`${OUT}/results.json`, JSON.stringify(results, null, 2));
-const keys = ['overlaps', 'labelCollisions', 'textOverflow', 'edgeThroughNodes', 'misaligned', 'outOfSection', 'titleOverflow', 'unsettled', 'storedMismatch'];
+const keys = ['overlaps', 'labelCollisions', 'textOverflow', 'edgeThroughNodes', 'misaligned', 'outOfSection', 'titleOverflow', 'unsettled', 'storedMismatch', 'estimateMismatch'];
 const pad = (s, n) => String(s).padEnd(n);
 console.log('\n' + pad('variant/task', 22) + keys.map(k => pad(k.replace(/([A-Z])/g, ' $1').split(' ').map(w => w.slice(0, 5)).join(''), 11)).join(''));
 const total = {};

@@ -78,14 +78,14 @@ export const naive = {
       text: 'Architecture: how a request flows from the browser through the API and the sync hub to storage'}];
     ARCH_NODES.forEach(([ref, text], i) => objects.push({type: 'shape', shape: 'rect', ref, text, parent: 'sec', x: (i % 4) * 240, y: Math.floor(i / 4) * 220}));
     for (const [from, to, text] of ARCH_EDGES) objects.push({type: 'connector', from, to, text});
-    await mcp('add_objects', {board_id: board, objects});
+    return mcp('add_objects', {board_id: board, objects});
   },
   async pipeline(mcp, board) {
     const objects = [{type: 'text', x: 0, y: -90, text: 'Decision pipeline: what the server does with each write that comes in over the socket'}];
     const at = {in: [0, 0], auth: [240, 0], access: [480, 0], stale: [720, 0], apply: [960, 0], fan: [1200, 0], r401: [240, 200], r403: [480, 200], merge: [720, 200]};
     for (const [ref, shape, text] of PIPE_NODES) objects.push({type: 'shape', shape, ref, text, x: at[ref][0], y: at[ref][1]});
     for (const [from, to, text] of PIPE_EDGES) objects.push({type: 'connector', from, to, ...(text ? {text} : {})});
-    await mcp('add_objects', {board_id: board, objects});
+    return mcp('add_objects', {board_id: board, objects});
   },
   async mindmap(mcp, board) {
     const [root, branches] = Object.entries(PACKAGES)[0];
@@ -96,16 +96,34 @@ export const naive = {
     const objects = [{type: 'section', ref: 'sec', x: -40, y: -60, width: 1000, height: 820, text: 'Polish board: agent-made diagrams, what is broken, in progress and done'}];
     STICKY_ROWS.forEach(([label, notes], r) => {
       objects.push({type: 'text', text: label, x: 0, y: r * 260, parent: 'sec'});
-      notes.forEach((text, i) => objects.push({type: 'sticky', text, x: i * 220, y: r * 260 + 30, parent: 'sec',
+      objects[objects.length - 1].ref = `label${r}`;
+      notes.forEach((text, i) => objects.push({type: 'sticky', text, ref: `s${r}-${i}`, x: i * 220, y: r * 260 + 30, parent: 'sec',
         color: ['yellow', 'blue', 'green'][r]}));
     });
-    await mcp('add_objects', {board_id: board, objects});
+    return mcp('add_objects', {board_id: board, objects});
   },
   async sequence(mcp, board) {
     await mcp('add_objects', {board_id: board, objects: [{type: 'sequence_diagram', x: 0, y: 0, participants: SEQUENCE.participants,
       events: SEQUENCE.events.map(([from, to, text]) => ({from, to, text}))}]});
   },
 };
+
+// ---------------------------------------------------------------------------
+// Naive, then fixed from the layout report: the same calls, then what an
+// agent does when add_objects answers problems (where the server has the
+// report): lays the objects out (layout_objects), as the instructions say.
+
+export const fix = Object.fromEntries(Object.entries(naive).map(([task, run]) => [task, async (mcp, board, has) => {
+  const made = await run(mcp, board, has);
+  const report = made?.layout_report;
+  if (!has.report || !report || report.ok) return;
+  if (task === 'stickies') {
+    await mcp('layout_objects', {board_id: board, mode: 'rows', within: made.refs.sec,
+      rows: STICKY_ROWS.map(([, notes], r) => [made.refs[`label${r}`], ...notes.map((_, i) => made.refs[`s${r}-${i}`])])});
+  } else {
+    await mcp('layout_objects', {board_id: board, mode: 'tidy'});
+  }
+}]));
 
 // ---------------------------------------------------------------------------
 // With the diagram tools, and the layout tools where the server has them.
