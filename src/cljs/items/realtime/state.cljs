@@ -23,6 +23,7 @@
             [app.transit]
             [board.multiplayer.moves :as remote-moves]
             [board.multiplayer.smooth :as smooth]
+            [board.multiplayer.strokes :as strokes]
             [board.object.state.transient :as transient]
             [board.input.state :as board-input]
             [board.multiplayer.state :as mp]
@@ -677,7 +678,7 @@
   "The motion in a presence entry (`delta`: the fields it changes; `before`:
   the connection's state until now) into its tracks (board.multiplayer.smooth),
   stamped with the sender's time `t`, heard at `at`."
-  [connection before delta at]
+  [connection board-id before delta at]
   (let [t (:t delta)
         num? (fn [& xs] (every? number? xs))]
     (when (contains? delta :pos)
@@ -691,6 +692,17 @@
             (when (not= ids (get-in before [:moving :ids])) (smooth/end! connection :move))
             (smooth/push! connection :move t (if (num? x y) [x y] [0 0]) at))
           (smooth/end! connection :move))))
+    ;; Resizing (beyond the original): the selection's rect as it goes.
+    (when (contains? delta :resizing)
+      (let [{:keys [ids to]} (:resizing delta)
+            {:keys [x y width height]} to]
+        (if (and (seq ids) (num? x y width height))
+          (do (when (not= ids (get-in before [:resizing :ids])) (smooth/end! connection :resize))
+              (smooth/push! connection :resize t [x y width height] at))
+          (smooth/end! connection :resize))))
+    ;; A stroke being drawn (beyond the original): its points as they come.
+    (when (contains? delta :stroke)
+      (strokes/heard! connection board-id (:stroke delta) t at))
     (when (contains? delta :view)
       (let [{:keys [x y width height]} (:view delta)]
         (when (num? x y width height) (smooth/push! connection :view t [x y width height] at))))))
@@ -699,24 +711,57 @@
   "[connection user-id state] for a `presences` entry, its state the whole
   state now (merged with what came before unless the entry is `full`). A
   delta entry may leave out the user id, said with the whole state."
-  [at ^js p]
+  [at board-id ^js p]
   (let [connection (aget p "connection")
         raw (aget p "state")]
     (if (nil? raw)
       (do (swap! presence-states dissoc connection)
           (smooth/forget! connection)
+          (strokes/forget! connection)
           [connection nil nil])
       (let [delta (js->clj raw :keywordize-keys true)
             {before :state known-user :user-id} (get @presence-states connection)
             state (if (aget p "full") delta (merge before delta))
             state (into {} (remove (comp nil? val)) state)
             user-id (or (some-> (aget p "user-id") uuid) known-user)]
-        (track-motion! connection before (if (aget p "full") (merge (zipmap (keys before) (repeat nil)) delta) delta) at)
+        (track-motion! connection board-id before (if (aget p "full") (merge (zipmap (keys before) (repeat nil)) delta) delta) at)
         (swap! presence-states assoc connection {:state state :user-id user-id})
         [connection user-id state]))))
 
+;; Others' presence, applied once a frame (the frame loop of board.multiplayer.smooth
+;; takes it, before it draws) rather than as each message comes: their motion goes
+;; into its tracks as it comes; the rest (who is there, what they select…) is drawn
+;; at most once a frame, however many messages came in it. [board-id entries]s.
+(defonce ^:private presence-queue (atom []))
+
+(defn set-presences-queued
+  "The presences queued (`queued`: [board-id entries]s), in order."
+  [db queued]
+  (reduce (fn [db [board-id entries]] (set-presences db board-id entries)) db queued))
+
+(flow/reg-event ::set-presences-queued set-presences-queued)
+
+(defn- apply-presences! [_]
+  (let [q @presence-queue]
+    (when (seq q)
+      (reset! presence-queue [])
+      (flow/dispatch-sync ::set-presences-queued q)
+      ;; Their moves, if any, move the objects here too; what moves is drawn every frame.
+      (flow/dispatch-sync :board.multiplayer.moves/sync)))
+  false)
+
+(defonce ^:private presence-applier (smooth/on-frame! ::presences apply-presences!))
+
+(defn- queue-presences! [board-id entries]
+  (swap! presence-queue conj [board-id entries])
+  ;; (A hidden page draws no frames: as it comes.)
+  (if (.-hidden js/document)
+    (apply-presences! nil)
+    (smooth/kick!)))
+
 (defn- on-message [^js e]
-  (let [^js msg (js/JSON.parse (.-data e))]
+  (let [at (smooth/now)
+        ^js msg (js/JSON.parse (.-data e))]
     (case (.-type msg)
       "hello" (do (swap! state assoc :connection (aget msg "connection"))
                   ;; The boards open here, and the presence this client has (the board it is on),
@@ -758,11 +803,13 @@
                       (flow/dispatch ::mp/set-watching (uuid (aget msg "board-id"))
                                      (if (= :readwrite (:access @state)) watching (max 0 (dec watching)))))
                     (when (seq others)
-                      (flow/dispatch ::set-presences (uuid (aget msg "board-id")) (mapv (partial presence-entry (smooth/now)) others))
-                      ;; Their moves, if any, move the objects here too; what moves is drawn every frame.
-                      (flow/dispatch :board.multiplayer.moves/sync)
-                      (smooth/kick!)))
+                      (let [board-id (uuid (aget msg "board-id"))]
+                        (queue-presences! board-id (mapv (partial presence-entry at board-id) others)))
+                      (smooth/handled!)))
       "left" (do (smooth/forget! (aget msg "connection"))
+                 (strokes/forget! (aget msg "connection"))
+                 ;; (What was queued of it goes too: it would come back.)
+                 (swap! presence-queue (fn [q] (mapv (fn [[b es]] [b (filterv #(not= (aget msg "connection") (first %)) es)]) q)))
                  (swap! presence-states dissoc (aget msg "connection"))
                  (flow/dispatch ::mp/remove-connection (aget msg "connection"))
                  (flow/dispatch :board.multiplayer.moves/sync)
@@ -837,7 +884,9 @@
               (swap! state assoc :socket nil :connection nil)
               (requeue-inflight!)
               (reset! presence-states {})
+              (reset! presence-queue [])
               (smooth/forget-all!)
+              (strokes/forget-all!)
               (flow/dispatch ::mp/clear-presence)
               (flow/dispatch :board.multiplayer.moves/sync)
               (reconnect-later!))))))
@@ -885,11 +934,14 @@
 (defonce ^:private presence (atom {:latest nil :timer nil :sent nil :sent-at -1e9}))
 
 (defn- interval-ms
-  "How often presence may go out: as often as the server gathers it (every
-  50 ms) on a board with a few people, less often with many (the original:
-  60, 30, 20, 10 and 5 a second by how many are on the file, Qjc). Those who
-  can't edit, in a crowd of watchers, are seen by nobody (server/src/presence.rs):
-  4 a second keeps what they hear near their view."
+  "How often presence may go out, by how many are on the board, as the
+  original (60, 30, 20, 10 and 5 a second, Qjc): the fewer, the more often.
+  With up to 15 others the server sends it on as it comes (hub.rs, SMALL_ROOM),
+  so every message shortens how far in the past the others draw this client
+  (their buffer is at least the time between messages, board.multiplayer.smooth);
+  with more, the server gathers it every 50 ms and more often would be lost.
+  Those who can't edit, in a crowd of watchers, are seen by nobody
+  (server/src/presence.rs): 4 a second keeps what they hear near their view."
   []
   (let [{:keys [access watching]} @state
         people (+ (count @presence-states) (or watching 0))]
@@ -897,7 +949,9 @@
       (and (not= :readwrite access) (pos? (or watching 0))) 250
       (> people 100) 200
       (>= people 50) 100
-      :else 50)))
+      (>= people 16) 50
+      (> people 5) 33
+      :else 16)))
 
 (defn- changes
   "The fields of `now` that differ from `before`, those gone as nil."

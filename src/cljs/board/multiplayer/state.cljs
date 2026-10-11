@@ -75,16 +75,27 @@
   (when-let [id (object-id block-id)]
     (when (or (nil? k) (string? k)) [id k])))
 
+(defn- resizing-of
+  "What a connection resizes, as it arrives: {:ids :from :to :horiz :vert
+  :symmetric? :lock-aspect?} (rects whole, the sides keywords)."
+  [{:keys [ids from to horiz vert symmetric? lock-aspect?]}]
+  (let [ids (into [] (keep object-id) ids)]
+    (when (and (seq ids) (view-rect from) (view-rect to))
+      {:ids ids :from (view-rect from) :to (view-rect to)
+       :horiz (keyword horiz) :vert (keyword vert)
+       :symmetric? (boolean symmetric?) :lock-aspect? (boolean lock-aspect?)})))
+
 (defn presence-user
   "What a connection's presence message says, as the user shown for it:
   its :pos, :selection (a set of object ids), :cells (the selected cells of
   the tables it has selected: {table-id {:anchor :focus :kind}}), :name, the :view (the board
   rect it has on screen, for following it) and, when set, the object
-  it edits (:input-object), the objects it is moving (:moving {:ids :origin
+  it edits (:input-object), the objects it resizes (:resizing, see
+  resizing-of), the objects it is moving (:moving {:ids :origin
   :delta}) and the selection rect it drags (:selection-rect {:origin}); in a
   doc, the :anchor and :focus ([block-id offset]) of its selection.
   Object ids arrive as strings; items are keyed by uuid."
-  [user-id {:keys [pos selection name input-object moving selection-rect view anchor focus cells anchor-key focus-key]}]
+  [user-id {:keys [pos selection name input-object moving selection-rect view anchor focus cells anchor-key focus-key resizing]}]
   (cond-> {:user-id user-id :name name :color (user-color user-id)
            :pos (point pos)
            :selection (into #{} (keep object-id) selection)}
@@ -98,7 +109,8 @@
     (seq (:ids moving)) (assoc :moving {:ids (into [] (keep object-id) (:ids moving))
                                         :origin (point (:origin moving))
                                         :delta (or (point (:delta moving)) {:x 0 :y 0})})
-    (point (:origin selection-rect)) (assoc :selection-rect {:origin (point (:origin selection-rect))})))
+    (point (:origin selection-rect)) (assoc :selection-rect {:origin (point (:origin selection-rect))})
+    (resizing-of resizing) (assoc :resizing (resizing-of resizing))))
 
 (defn set-presence
   "Connection `connection` of `user-id` is on `board-id` (and no other
@@ -196,6 +208,29 @@
 (flow/reg-event ::move-start! move-start!)
 (flow/reg-event ::move-update! move-update!)
 (flow/reg-event ::move-end! move-end!)
+
+;; Beyond the original, which shares only moves: resizes and strokes as they go.
+
+(defn resize-update!
+  "Objects are being resized: {:ids :from (the selection's rect as the
+  resize began) :to (as it is now) :horiz :vert :symmetric? :lock-aspect?}."
+  [db info]
+  (update-local db (selected-file db) assoc :resizing info))
+
+(defn resize-end!
+  "The resize ended (or was cancelled)."
+  [db]
+  (update-local db (selected-file db) dissoc :resizing))
+
+(defn stroke-update!
+  "A freehand stroke is being drawn: {:id :kind :color :deco :from :pts}, its
+  last points (from index :from), as [x y]s."
+  [db stroke]
+  (update-local db (selected-file db) assoc :stroke stroke))
+
+(defn stroke-end!
+  [db]
+  (update-local db (selected-file db) dissoc :stroke))
 
 (defn selection-rect-start
   "A selection rect is dragged from `origin`. Original: mNf."

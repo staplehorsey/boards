@@ -134,10 +134,11 @@ fn light_state(state: &Map<String, Value>) -> Map<String, Value> {
     m
 }
 
-/// Whether a state moves objects or has some selected: those are drawn on
-/// the objects (they follow the move, are outlined), wherever the pointer is.
+/// Whether a state moves or resizes objects, draws a stroke, or has some
+/// selected: those are drawn on the board (the objects follow the move, are
+/// outlined), wherever the pointer is.
 fn pinned(state: &Map<String, Value>) -> bool {
-    state.get("moving").is_some_and(|m| !m.is_null())
+    ["moving", "resizing", "stroke"].iter().any(|k| state.get(*k).is_some_and(|m| !m.is_null()))
         || state.get("selection").and_then(Value::as_array).is_some_and(|s| !s.is_empty())
 }
 

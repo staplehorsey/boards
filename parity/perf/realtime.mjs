@@ -6,7 +6,7 @@
 // guest the board is shared with, and a visitor through the board's public link.
 //
 //   node parity/perf/realtime.mjs [--profiles lan,50,150,300] [--label base] [--out dir]
-//                                 [--seconds 6] [--strip dir]
+//                                 [--seconds 6] [--strip dir] [--roles member,guest,visitor]
 //
 // Needs a server (BOARDS_URL, default http://localhost:8911) with DEV_AUTH=1.
 //
@@ -44,6 +44,7 @@ const SERVER_PORT = +new URL(BASE).port;
 const LABEL = opt('label', 'run');
 const OUT = opt('out', 'target/realtime');
 const SECONDS = +opt('seconds', 6);
+const ROLES = opt('roles', 'member,guest,visitor').split(',');
 const STRIP = opt('strip', null);
 const PROFILES = {
   lan: {rtt: 0, jitter: 0, burstEvery: 0, burstMs: 0},
@@ -313,15 +314,14 @@ async function runProfile(key) {
   await api(page, 'items.share', {'item-id': boardId, email: email('Gus'), role: 'viewer'});
   await api(page, 'items.set-public-access', {'item-id': boardId, access: 'view'});
   const boardUrl = new URL(await page.evaluate(() => window.__boards.selectedUrl()), BASE);
-  const watchers = await Promise.all([
-    client('Bob', await link(1), {path: new URL(inviteUrl).pathname}),
-    client('Gus', await link(2), {path: `/?item=${boardId}`}),
-    (async () => {
-      const port = await link(3);
-      // A visitor opens the board's address without an account.
-      return client('Visitor', port, {path: boardUrl.pathname + boardUrl.search, anonymous: true});
-    })()
-  ]);
+  // --roles member,guest,visitor (all by default): fewer watchers at once load the machine less.
+  const make = {
+    member: async () => client('Bob', await link(1), {path: new URL(inviteUrl).pathname}),
+    guest: async () => client('Gus', await link(2), {path: `/?item=${boardId}`}),
+    // A visitor opens the board's address without an account.
+    visitor: async () => client('Visitor', await link(3), {path: boardUrl.pathname + boardUrl.search, anonymous: true})
+  };
+  const watchers = await Promise.all(ROLES.map(r => make[r]()));
   const roles = {Bob: 'member', Gus: 'guest', Visitor: 'visitor'};
   for (const w of watchers) {
     await waitFor(async () => (await w.page.evaluate(() => window.__boards.selectedId())) === boardId, 30000, `${w.name} on the board`);
@@ -378,11 +378,17 @@ async function runProfile(key) {
   await page.mouse.down();
   await drive(editor, t => dragPath(screen, t), SECONDS * 0.75, 1);
   const tUp = Date.now();
+  // The playback delay each watcher came to while the drag went on, and the lateness it is from.
+  const buffers = await Promise.all(watchers.map(w => w.page.evaluate(() => {
+    const s = window.__boards.smoothing?.(); const c = s && Object.values(s)[0];
+    if (!c) return null;
+    const x = c.excess || [], q = p => x.length ? Math.round(x[Math.min(x.length - 1, Math.floor(p * x.length))]) : null;
+    return {delay: Math.round(c.delay), gap: Math.round(c.gap), late50: q(.5), late90: q(.9)};
+  })));
   await page.mouse.up();
   await sleep(2500);
   await on(false);
   const drag = await take();
-  const buffers = await Promise.all(watchers.map(w => w.page.evaluate(() => { const s = window.__boards.smoothing?.(); const d = s && Object.values(s).map(c => c.delay); return d && d.length ? Math.round(Math.max(...d)) : null; })));
   const truthObj = drag.Alice.s.filter(s => s[2]).map(([t, , obj]) => [t, obj]);
   if (!truthObj.length || dist(truthObj[0][1], truthObj[truthObj.length - 1][1]) < 1) { console.log("the note did not move"); await page.screenshot({path: path.join(OUT, `nodrag-${key}.png`)}); }
   const landed = truthObj.length ? truthObj[truthObj.length - 1][1] : null;
@@ -441,7 +447,7 @@ for (const key of profiles) {
     const f = s => s ? `lag ${s.lag} err ${s.err}/${s.err95} upd/s ${s.ups} stall ${s.stall}% tele ${s.tele} jerk ${s.jerk} (${s.jerk0})` : 'n/a';
     console.log(`${w.role.padEnd(8)} cursor: ${f(w.cursor)}`);
     console.log(`${''.padEnd(8)} drag:   ${f(w.drag)}`);
-    console.log(`${''.padEnd(8)} drop:   ${w.drop ? `max ${w.drop.max} settle ${w.drop.settle} ms tele ${w.drop.tele}` : 'n/a'}; in ${w.inBps} B/s (${w.framesInPerSec} frames/s), out ${w.outBps} B/s; buffer ${w.buffer ?? "none"} ms`);
+    console.log(`${''.padEnd(8)} drop:   ${w.drop ? `max ${w.drop.max} settle ${w.drop.settle} ms tele ${w.drop.tele}` : 'n/a'}; in ${w.inBps} B/s (${w.framesInPerSec} frames/s), out ${w.outBps} B/s; buffer ${w.buffer ? `${w.buffer.delay} ms (gap ${w.buffer.gap}, late p50 ${w.buffer.late50} p90 ${w.buffer.late90})` : 'none'}`);
   }
 }
 fs.mkdirSync(OUT, {recursive: true});

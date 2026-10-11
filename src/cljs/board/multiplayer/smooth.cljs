@@ -36,7 +36,7 @@
 ;; Clocks: one per connection, shared by its tracks so that a cursor and the
 ;; objects it drags stay together.
 
-(def ^:private window 40)
+(def ^:private window 60)
 (def ^:private min-delay 30)
 (def ^:private max-delay 400)
 (def ^:private settle-ms 60)
@@ -68,10 +68,32 @@
   (.push a x)
   (when (> (.-length a) window) (.shift a)))
 
-(defn- heard!
-  "A sample stamped `t` (sender ms) arrived at `at` (local ms) on `connection`'s clock."
+(declare running)
+
+;; When this client's main thread last ran (a frame began, a message was handled):
+;; a message handled long after may have come any time since (see `received`).
+(defonce ^:private last-free (atom nil))
+
+(defn- received
+  "When a sample stamped `t`, handled at `at`, most likely came off the network.
+  Messages wait for the main thread: while frames run, a message handled more
+  than a frame after the thread was last free came while it was busy (drawing
+  a long frame, most often the very motion it plays back), so as early as then,
+  or when its trip at the quickest would have brought it. Measured at `at`, a
+  busy client would take its own slowness for the network's jitter and buffer
+  for it, drawing everything later (and the next frame, as late as the message,
+  is drawn after it anyway)."
   [^js c t at]
-  (let [o (- at t)]
+  (let [free @last-free]
+    (if (and @running free (< free at) (> (- at free) 20) (.-off c))
+      (min at (max free (+ t (.-off c))))
+      at)))
+
+(defn- heard!
+  "A sample stamped `t` (sender ms) handled at `at` (local ms) on `connection`'s clock."
+  [^js c t handled]
+  (let [at (received c t handled)
+        o (- at t)]
     (push-ring! (.-offs c) o)
     (let [off (reduce min (array-seq (.-offs c)))]
       (set! (.-off c) off)
@@ -264,6 +286,7 @@
 
 (defn- frame [_]
   (let [at (now)
+        _ (reset! last-free at)
         more (reduce-kv (fn [more _ f] (or (try (f at) (catch :default e (js/console.error e) nil)) more)) false @drawers)]
     (if more
       (js/requestAnimationFrame frame)
@@ -283,7 +306,18 @@
         (es6-iterator-seq (.keys tracks))))
 
 (defn clocks-now
-  "{connection {:delay :off :gap}} of the clocks, for tests and the record."
+  "{connection {:delay :off :gap :excess}} of the clocks (`:excess`: the samples' lateness, sorted), for tests and the record."
   []
-  (into {} (map (fn [[k ^js c]] [k {:delay (.-delay c) :off (.-off c) :gap (.-gap c)}]))
+  (into {} (map (fn [[k ^js c]] [k {:delay (.-delay c) :off (.-off c) :gap (.-gap c) :excess (vec (sort (array-seq (.-excess c))))}]))
         (es6-iterator-seq (.entries clocks))))
+
+(defn handled!
+  "This client's main thread is free again (a message was just handled)."
+  []
+  (reset! last-free (now)))
+
+(defn sender-now
+  "The sender time of `connection` drawn at local `at` (nil before it was heard)."
+  [connection at]
+  (when-let [^js c (.get clocks connection)]
+    (when (.-off c) (sender-time c at))))

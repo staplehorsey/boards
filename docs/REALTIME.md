@@ -150,9 +150,13 @@ Measured with `parity/perf/realtime.mjs` (below); code as of 2f8ef14.
 
 - A leading and trailing throttle, as the original's: the first change goes
   at once, later ones at last-sent + interval; what changed in between goes as
-  one message. 20 a second (the server's tick) with up to 50 people on the
-  board, 10 with 50+, 5 with 100+; 4 for someone who can't edit in a crowd of
+  one message. The rate by how many are on the board, as the original's:
+  60 a second with up to 5 others, 30 up to 15 (in such a small room the
+  server forwards each message as it comes, below), 20 beyond (the server's
+  tick), 10 with 50+, 5 with 100+; 4 for someone who can't edit in a crowd of
   watchers (nobody sees their pointer; their view decides what they hear).
+  The others' buffer is at least the time between messages, so the rate is
+  what most of the delay in a small room comes from.
   Nothing goes out while nothing changes. Guests and visitors who can see
   others now send at the same rate as members (they sent 4 a second).
 - What changed only: `{"type":"presence","delta":{"pos":{…},"t":…}}` (~60
@@ -165,16 +169,38 @@ Measured with `parity/perf/realtime.mjs` (below); code as of 2f8ef14.
   (`merge_presence`); the rest is unchanged: the hub still gets whole states.
 - `hub.rs`: in a room with at most 16 listening (`SMALL_ROOM`), presence goes
   out as it comes (the tick task is woken) rather than on the next tick. Larger
-  rooms tick as before, so the load test's rooms behave as before.
+  rooms tick as before, so the load test's rooms behave as before. The
+  constant's comment gives the trade-off: per message, n listening each
+  sending m a second cost n·m frames a second to each.
+- `presence.rs`: someone moving, resizing or drawing a stroke is sent to
+  everyone on the board, wherever their pointer is.
 - `presence.rs`: a delta entry leaves out the user id (the client has it from
   the whole entry first sent).
 
 ### Playback (`board.multiplayer.smooth`)
 
-Per connection, a clock: `off` = the least of (arrival − `t`) over the last 40
+Per connection, a clock: `off` = the least of (arrival − `t`) over the last 60
 samples (the clock difference plus the quickest trip), the median time between
 samples while moving (`gap`), and `delay` = gap + the 90th percentile of how
-late samples came beyond `off` + a frame, within 30–400 ms. A sample is drawn
+late samples came beyond `off` + a frame, within 30–400 ms.
+
+The arrival is the network's, not this client's: a message waits for the main
+thread, and a watcher busy drawing (most often the very motion it plays back)
+handles it late. Taken at handling, that wait looked like network jitter, the
+buffer grew to cover it and everything was drawn later (in round 1, remote
+drags were 195–355 ms behind on a fast link). JavaScript has no receipt time
+for a WebSocket message (`MessageEvent.timeStamp` is when it is dispatched,
+measured equal to the handling time), so: while frames run, a message handled
+more than a frame after the main thread was last free (a frame began, a
+message was handled) came while it was busy, and its arrival is taken as then
+(or its quickest trip, if later). Sizing the buffer from that, and not from
+the wait, costs nothing: the next frame, as late as the message, is drawn
+after it is handled anyway.
+
+Presence is also applied off the render path: a message's motion goes into
+its tracks as it comes; who is there, what they select and so on is queued
+and applied once a frame by the frame loop (one event for all the messages of
+a frame), not as an event per message. A sample is drawn
 at `t + off + delay` local time. Tracks per connection: `:pos` (the pointer),
 `:move` (the delta of the objects it drags), `:view` (for following). A
 track's value at a time is the Hermite spline through its samples; past the
@@ -196,8 +222,8 @@ draws nothing.
 - **The drop.** When a move ends the objects stay where they are drawn while
   the end plays out, then wait for the move's result; when the items come (they
   may come before the end of the move or after it), they ease into where the
-  result has them (180 ms, ease-out); without a result within 2 s, back to where
-  they are saved, eased the same way.
+  result has them (180 ms, ease-out); without a result within 4 s, back to where
+  they are saved, eased the same way. A click (a move of nothing) is over at once.
 - **Remote changes and conflicts.** An object only moved by an incoming change
   (someone else's move whose presence wasn't seen, an undo elsewhere, or our
   own write the server merged differently) eases from where it was drawn into
@@ -208,9 +234,35 @@ draws nothing.
   view is moved by hand (compared with the view as it is now, not as last
   rendered).
 
-Not shared live, as in the original: resizes, rotations, drawing and typing
-arrive with the items (every 100 ms while they last, `flush!`) and are drawn as
-they come; an object only moved eases.
+### Beyond the original: resizes and strokes as they go
+
+The original shares only moves live. Here:
+
+- **Resizes.** The resizer's presence has `:resizing` (the selection's rect as
+  the resize began and as it is, the handle's sides, whether the aspect is
+  locked) as it goes (`board.resize.state/resize-to`). The others play the
+  rect back like a move (a `:resize` track) and every frame draw each resized
+  object into their render copy as a resize here would resize it, from where it
+  was when the resize began (`board.resize.state/resized`, the pure part of
+  `resize-object`: the type's `on-resize`, the content minimum, the render).
+  The resize also writes as it goes; until it ends, plays out and its result is
+  saved, the writes are drawn over. Measured (remote-moves): 86–99 sizes drawn
+  over a 1 s resize, against 15 before (each write).
+- **Freehand strokes.** The drawer's presence has `:stroke` (its id, kind,
+  color, deco, and its last 16 points with the index of the first; the
+  messages overlap, so one merged with the next loses no point, and each
+  stays ~200 bytes). The others keep each stroke whole, time every point
+  between the messages that brought it, and draw it in the cursor layer as the
+  drawer's own preview (`board.freehand.model/preview-object-data`) up to
+  where the drawer's pointer is drawn, so the line grows with the cursor; once
+  the stroke is saved (an object with its id), the preview goes
+  (`board.multiplayer.strokes`).
+- **Rotations** are quarter turns (`board.object.state.rotate`), not a
+  gesture: they arrive with the items.
+- **Typing** is not shared through presence: the text is written every 100 ms
+  while typing (`flush!`) and drawn as it comes; presence would bring it at most
+  ~50 ms sooner (one 60/s message instead of the next write) for a second copy
+  of the text in every message, to every listener. Not worth it.
 
 ## Measured
 
@@ -225,9 +277,12 @@ stall every 2 s (Chrome's CDP network emulation has a fixed latency but
 neither jitter nor stalls). What each column means is in the script's header.
 Development build, four Chromes with software rendering on a shared, busy
 4-core machine: frame times are worse than on a real machine, for both the
-editor and the watchers.
+editor and the watchers. With all three watchers at once the machine is
+saturated (four Chromes drawing 60 frames a second in software), and the
+watchers' own frames, not the network or the design, set how late they draw;
+`--roles member` (one at a time) measures each role on a machine with room.
 
-### Before → after, per link and role
+What the columns mean:
 
 Lag: how far behind the true path the drawn one is (best fit). Error: mean and
 95th percentile distance from the true path at that lag, in board px. Upd/s:
@@ -238,6 +293,44 @@ RMS of the second difference per frame, px/frame² (the true path's own, as the
 editor samples it, is ~6–35). Drop: jumps after the mouse-up, and how far from
 where the note lands it was drawn once the playback reached the drop (the
 original and our old client put it back where it started first).
+
+### Now, one watcher at a time: the original's client (2f8ef14) → this one
+
+`--roles member`, `--roles guest`, `--roles visitor` in turn, each over the four
+links, against the old server and client and then this one.
+
+| link | role | cursor lag ms | cursor err p95 px | cursor frozen | cursor jumps | cursor jerk | drag lag ms | drag err p95 px | drag upd/s | drag frozen | drag jumps | drag jerk | drop: jumps, off by px |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| lan | member | 65 → 30 | 32.4 → 10.9 | 75.2% → 0% | 50 → 0 | 29 → 3.2 | 65 → 75 | 29 → 22.8 | 14.2 → 47.2 | 76.1% → 0.5% | 25 → 0 | 28.5 → 9.6 | 2, 0 → 0, 0.8 |
+| lan | guest | 75 → 40 | 31 → 14.2 | 74.8% → 0% | 14 → 0 | 29.1 → 5.6 | 55 → 55 | 29.9 → 19.4 | 14.4 → 54.5 | 76% → 0.9% | 23 → 0 | 30.8 → 8.1 | 3, 0 → 0, 17 |
+| lan | visitor | 60 → 40 | 31 → 17 | 75.2% → 0% | 53 → 0 | 29.1 → 7.8 | 55 → 50 | 36 → 18.1 | 14.2 → 53.4 | 75.5% → 0.5% | 20 → 0 | 29 → 9.1 | 2, 0 → 0, 0.2 |
+| 50 | member | 130 → 105 | 32.6 → 13.8 | 75% → 0% | 53 → 0 | 29.1 → 5.1 | 130 → 130 | 33.4 → 18.1 | 14.2 → 47.9 | 74.8% → 1% | 19 → 0 | 27.6 → 8.5 | 3, 0 → 0, 0.2 |
+| 50 | guest | 130 → 115 | 31.2 → 11.7 | 75% → 0% | 52 → 0 | 29.1 → 6.3 | 125 → 135 | 32.2 → 21.9 | 14.2 → 47 | 76.4% → 0.5% | 26 → 1 | 26.3 → 12.6 | 2, 122 → 0, 0.1 |
+| 50 | visitor | 130 → 105 | 31.9 → 15.2 | 74.9% → 0% | 47 → 0 | 29 → 6.4 | 130 → 135 | 41.7 → 25.8 | 13.2 → 47.4 | 75.8% → 0.6% | 19 → 0 | 27.3 → 9.1 | 2, 0 → 0, 0 |
+| 150 | member | 265 → 250 | 45 → 13.6 | 77.1% → 0% | 44 → 0 | 30.9 → 8.2 | 260 → 285 | 36.5 → 17.6 | 11.9 → 40.2 | 78% → 1.2% | 22 → 0 | 27.9 → 9.6 | 5, 0 → 0, 0 |
+| 150 | guest | 260 → 250 | 42.9 → 12.6 | 76.5% → 0% | 51 → 0 | 30.5 → 8.7 | 265 → 260 | 37.9 → 20 | 12.7 → 49 | 77.5% → 0.5% | 24 → 0 | 25.7 → 8.5 | 3, 0 → 0, 17 |
+| 150 | visitor | 250 → 245 | 38.3 → 15.9 | 77.2% → 0% | 29 → 0 | 30.3 → 7 | 255 → 255 | 36 → 20 | 13.2 → 50.9 | 76.6% → 1% | 17 → 0 | 24.5 → 9 | 4, 0 → 0, 16.9 |
+| 300 | member | 450 → 475 | 57.4 → 20.6 | 80.8% → 0% | 53 → 0 | 34.1 → 6.9 | 460 → 495 | 51.2 → 29.4 | 10.6 → 43.3 | 81.2% → 1.1% | 27 → 1 | 26.9 → 8.3 | 4, 0 → 0, 0.3 |
+| 300 | guest | 450 → 470 | 58.3 → 28.3 | 80.3% → 0% | 48 → 0 | 33.1 → 7.3 | 460 → 475 | 48.9 → 23.6 | 10.6 → 50.6 | 79.5% → 0.9% | 23 → 0 | 25.4 → 6.6 | 3, 0 → 0, 0 |
+| 300 | visitor | 450 → 460 | 59.6 → 23.5 | 79.6% → 0% | 51 → 0 | 32.3 → 6.2 | 455 → 510 | 53.9 → 44.6 | 10.4 → 46 | 81.1% → 0% | 17 → 0 | 27.8 → 8.2 | 3, 122 → 0, 0 |
+
+The cursor: 30–40 ms behind on a LAN (was 60–75), as far behind as the link on
+the others, never frozen, never jumping (was 75–81% of frames frozen, 14–53
+jumps in 6 s), 3–8× smoother. A dragged object: as far behind as before (50–75 ms
+on a LAN, 130–135 at 50 ms: the link and one message interval), but drawn on
+40–55 frames a second instead of 10–14 (frozen on about 1% of frames, was
+75–81%), with no jump and no snap back at the drop.
+The buffer the watchers came to while the drag went on: 49–73 ms on a LAN (the
+time between messages, 18–19 ms, plus their lateness), 60–88 at 50 ms, 78–95 at
+150, 115–123 at 300. Bytes: the editor sends 3.3–3.6 KB/s while moving (37
+messages a second; was 2.6–2.7 KB/s at 10–11), a watcher hears 5.6–8.2 KB/s
+from one person moving (was ~2.2).
+
+Frame strips (what a watcher drew each frame against the true path, before and
+after) are in the lane's scratchpad: `polish/u11/strip-b1s-r2s-50-Bob.png`,
+`strip-b1s-r2s-lan-Visitor.png`.
+
+### Round 1, three watchers at once: the original's client → round 1
 
 | link | role | cursor lag ms | cursor err px (p95) | cursor upd/s | cursor frozen | cursor jumps | cursor jerk | drag lag | drag upd/s | drag frozen | drag jumps | drag jerk | drop: jumps, off by px |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -264,14 +357,14 @@ each is smaller: 230 bytes, was 270). The editor's own frames: p95 25–32 ms
 after, 32–53 ms before (noise of the machine; nothing on the editor's side
 draws more).
 
-What got worse: dragged objects are drawn later than before on a fast link
-(lan and 50 ms: 195–355 ms behind, was 130–260). The jitter buffer grows with
-how late messages are *handled*, and a watcher busy drawing the moved object
-every frame handles them late (in this software-rendered, development build,
-the watchers' frames during a remote drag were 20–33 ms at the median and
-42–190 ms at the 90th percentile). On a real machine the buffer stays near its
-floor (one message interval plus the network's jitter, ~60–100 ms on a LAN; the
-cursor phase shows it: 95–110 ms behind, was 80, for no stepping at all).
+Round 1 drew dragged objects later than the original's client on a fast link
+(195–355 ms behind on lan and 50 ms, was 130–260): the buffer grew with how
+late messages were *handled* by a watcher busy drawing, and messages came only
+20 a second. Round 2 sizes the buffer from the network (above) and sends up to
+60 a second in a small room; three watchers at once, now: cursor 75–115 ms
+behind on lan, 140–155 at 50 ms, drag 180–240 on both (the saturated machine's
+frames: watchers drew 20–37 frames a second of the drag); one at a time, the
+table above.
 
 The frames of a watcher, as dots against the true path (line), before and after,
 are in the lane's scratchpad (`polish/u11/strip-150-Bob.png`,

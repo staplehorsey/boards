@@ -15,6 +15,7 @@
             [board.object.state.moving]
             [board.object.state.transient :as transient]
             [board.multiplayer.smooth :as smooth]
+            [board.multiplayer.strokes :as strokes]
             [red.color :as colors]
             [board.selection.state]
             [board.table.model :as table-model]
@@ -79,6 +80,44 @@
   (smooth/any-moving? :pos at))
 
 (defonce ^:private pointer-drawer (smooth/on-frame! ::pointers draw-pointers))
+
+;; Others' strokes as they draw them (board.multiplayer.strokes): a path each, in
+;; the layers of the boards open (board id -> group), set every frame they grow.
+(defonce ^:private stroke-layers (js/Map.))
+
+(defn- stroke-path
+  "The path of `connection`'s stroke in layer `g`, made when missing."
+  [^js g connection]
+  (or (.querySelector g (str "path[data-stroke-of='" connection "']"))
+      (let [el (js/document.createElementNS "http://www.w3.org/2000/svg" "path")]
+        (.setAttribute el "data-stroke-of" connection)
+        (.appendChild g el)
+        el)))
+
+(defn- draw-strokes [at]
+  (let [[found more] (strokes/current at)]
+    (.forEach stroke-layers
+              (fn [^js g board]
+                (let [here (filter (fn [^js e] (= board (aget e 2))) found)
+                      ids (set (map #(aget % 0) here))]
+                  (doseq [^js e here
+                          :let [attrs (aget e 1)
+                                ^js el (stroke-path g (aget e 0))]]
+                    (if attrs
+                      (doseq [[k v] attrs] (.setAttribute el (name k) (if (keyword? v) (name v) (str v))))
+                      (.setAttribute el "d" "")))
+                  (doseq [^js el (array-seq (.querySelectorAll g "path[data-stroke-of]"))]
+                    (when-not (contains? ids (.getAttribute el "data-stroke-of")) (.remove el))))))
+    more))
+
+(defonce ^:private stroke-drawer (smooth/on-frame! ::strokes draw-strokes))
+
+(defn- stroke-layer
+  "Where others' strokes being drawn on board `file-id` go (drawn every frame,
+  not rendered)."
+  [file-id]
+  (let [ref (fn [el] (if el (do (.set stroke-layers (str file-id) el) (smooth/kick!)) (.delete stroke-layers (str file-id))))]
+    (fn [_] [:g {:ref ref :data-wc "remote-strokes"}])))
 
 (defn- cursor
   "One person's pointer: the arrow and their name, kept the same size on
@@ -231,6 +270,7 @@
     (if (<sub ::mp-api/force-hide-cursors? vk)
       [:g {:pointer-events :none}]
       [:g {:pointer-events :none}
+       [stroke-layer file-id]
        (when-not (<sub ::mp-api/force-hide-object-overlays? vk)
          [object-overlays file-id users scale])
        (for [[connection user] users]
@@ -333,6 +373,8 @@
     (seq cells) (assoc :cells cells)
     (:input-object local) (assoc :input-object (str (:input-object local)))
     (:moving local) (assoc :moving (:moving local))
+    (:resizing local) (assoc :resizing (:resizing local))
+    (:stroke local) (assoc :stroke (:stroke local))
     (:selection-rect local) (assoc :selection-rect (:selection-rect local))
     ;; Whom it follows: the server sends their state wherever they are.
     following (assoc :following (str following))))
