@@ -19,7 +19,7 @@
   (->> (sort-by (comp str key) users)
        (reduce (fn [m [connection user]]
                  (cond-> m (not (contains? m (:user-id user)))
-                         (assoc (:user-id user) (assoc user :connection connection :initials (initials (:name user))))))
+                         (assoc (:user-id user) (assoc user :connection connection :initials (or (:emoji user) (initials (:name user)))))))
                {})
        vals
        (sort-by (juxt (comp str/lower-case #(or (:name %) "")) (comp str :user-id)))

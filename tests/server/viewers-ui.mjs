@@ -3,7 +3,7 @@
 // theirs goes, until you move it yourself.
 //
 //   BOARDS_URL=http://localhost:8697 node tests/server/viewers-ui.mjs
-import {assert, email, login, run, step, waitFor} from './lib.mjs';
+import {BASE, assert, email, login, run, step, waitFor} from './lib.mjs';
 
 await run('viewers UI', async browser => {
   const alice = await login(browser, 'ViewAlice');
@@ -62,6 +62,31 @@ await run('viewers UI', async browser => {
     await a.locator('[data-wc="viewers"]').click();
     await a.locator('[data-wc="viewers-menu"]').getByRole('button', {name: 'Follow ViewBob'}).waitFor();
     assert.equal(await a.locator('[data-wc="following-badge"]').count(), 0, 'the badge goes with the following');
+  });
+
+  await step('an anonymous visitor of a public link shows as an animal, the same for everyone', async () => {
+    await a.evaluate(async id => {
+      await fetch('/api/items.set-public-access', {method: 'POST', headers: {'content-type': 'application/json'},
+        body: JSON.stringify({params: {'item-id': id, access: 'view'}})});
+    }, boardId);
+    const url = new URL(await a.evaluate(() => window.__boards.selectedUrl()), BASE);
+    const ctx = await browser.newContext();
+    const v = await ctx.newPage();
+    try {
+      await v.goto(url.href);
+      await waitFor(async () => (await a.locator('[data-wc="viewers"] span[title^="Anonymous "]').count()) > 0,
+                    {message: 'the visitor\'s avatar', timeout: 45000});
+      const title = await a.locator('[data-wc="viewers"] span[title^="Anonymous "]').first().getAttribute('title');
+      const animal = title.replace(/ is viewing$/, '');
+      assert.match(animal, /^Anonymous [A-Z][a-z]+$/);
+      assert.ok((await a.locator('[data-wc="viewers"]').getAttribute('aria-label')).includes(animal), 'who is online names it');
+      // Bob sees the same animal; the visitor sees itself as it in the menu.
+      await waitFor(async () => (await b.locator(`[data-wc="viewers"] span[title="${animal} is viewing"]`).count()) > 0, {message: 'Bob sees it too'});
+      await v.locator('[data-wc="viewers"]').click();
+      await v.locator('[data-wc="viewer-self"]').getByText(`You (${animal})`).waitFor();
+    } finally {
+      await ctx.close();
+    }
   });
 
   await step('when Bob leaves the avatar goes', async () => {

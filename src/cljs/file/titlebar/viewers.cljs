@@ -11,6 +11,7 @@
   (:require [account.state.user]
             [common.button :as button]
             [board.contextbar.views.controls :as controls]
+            [board.multiplayer.anonymous :as anonymous]
             [board.multiplayer.state :as mp]
             [file.state.viewers :as viewer-state]
             [common.avatar :as avatar]
@@ -62,9 +63,11 @@
    [follow-button file-id viewer]])
 
 (defn- self-row [user]
-  (let [name (or (not-empty (:name user)) (:email user))]
+  (let [{animal :name emoji :emoji} (anonymous/animal (:user-id user))
+        name (or (not-empty (:name user)) (not-empty (:email user)) animal)]
     [:div {:class row-class :data-wc "viewer-self"}
-     [viewer-avatar {:color (mp/user-color (:user-id user)) :initials (viewer-state/initials name) :name name} 32]
+     [viewer-avatar {:color (mp/user-color (:user-id user)) :name name
+                     :initials (if (= name animal) emoji (viewer-state/initials name))} 32]
      [:div {:class name-class} (str "You (" name ")")]]))
 
 (defn- menu [file-id viewers]

@@ -63,3 +63,12 @@
     (is (= [(uuid id) "12/a/"] (:anchor-key u)))
     (is (= [(uuid id) nil] (:focus-key u)))
     (is (nil? (:anchor-key (mp/presence-user "u1" {:name "Ada" :anchor [id 2] :focus [id 2] :anchor-key [id "12/a/"]}))) "both or none")))
+
+(deftest someone-without-a-name-is-an-animal
+  (let [id #uuid "3f2a6c1e-9b7d-4c1a-8e2f-0a1b2c3d4e5f"
+        u (mp/presence-user id {:name nil})]
+    (is (re-matches #"Anonymous [A-Z][a-z]+" (:name u)))
+    (is (string? (:emoji u)))
+    (is (= u (mp/presence-user id {:name ""})) "the same animal each time")
+    (is (= "Ann" (:name (mp/presence-user id {:name "Ann"}))) "a name is kept")
+    (is (nil? (:emoji (mp/presence-user id {:name "Ann"}))))))

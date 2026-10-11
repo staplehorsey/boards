@@ -48,4 +48,8 @@
                :style photo-wrapper-style
                :class "us-638377f9 us-4f9e728c us-4275dd15 us-81c5d104 us-9ca0a96c"}])
       (when-not photo-url
-        [:span {:class "us-4bff2973 us-3a7d77d5 us-16a2eb64 us-51e6b99c us-3cab86ec us-438d3d57"} label])]]))
+        ;; (An anonymous animal, board.multiplayer.anonymous: an emoji, as big as the circle allows.)
+        [:span {:class "us-4bff2973 us-3a7d77d5 us-16a2eb64 us-51e6b99c us-3cab86ec us-438d3d57"
+                :style (when (.test (js/RegExp. "\\p{Extended_Pictographic}" "u") (str label))
+                         {:font-size (str (js/Math.round (* 0.62 size)) "px") :line-height 1})}
+         label])]]))

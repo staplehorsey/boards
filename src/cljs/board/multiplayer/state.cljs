@@ -7,6 +7,8 @@
   a board) arrives through items.realtime.state and is kept here by board
   then connection."
   (:require [account.state.user :as user]
+            [board.multiplayer.anonymous :as anonymous]
+            [clojure.string :as str]
             [items.state.select]
             [uni.flow :as flow]))
 
@@ -94,7 +96,9 @@
   resizing-of), the objects it is moving (:moving {:ids :origin
   :delta}) and the selection rect it drags (:selection-rect {:origin}); in a
   doc, the :anchor and :focus ([block-id offset]) of its selection.
-  Object ids arrive as strings; items are keyed by uuid."
+  Object ids arrive as strings; items are keyed by uuid. Someone without a name
+  (a visitor) is an animal (board.multiplayer.anonymous): its :name, and its :emoji
+  for an avatar."
   [user-id {:keys [pos selection name input-object moving selection-rect view anchor focus cells anchor-key focus-key resizing]}]
   (cond-> {:user-id user-id :name name :color (user-color user-id)
            :pos (point pos)
@@ -110,7 +114,8 @@
                                         :origin (point (:origin moving))
                                         :delta (or (point (:delta moving)) {:x 0 :y 0})})
     (point (:origin selection-rect)) (assoc :selection-rect {:origin (point (:origin selection-rect))})
-    (resizing-of resizing) (assoc :resizing (resizing-of resizing))))
+    (resizing-of resizing) (assoc :resizing (resizing-of resizing))
+    (and (str/blank? name) user-id) (merge (select-keys (anonymous/animal user-id) [:name :emoji]))))
 
 (defn set-presence
   "Connection `connection` of `user-id` is on `board-id` (and no other
