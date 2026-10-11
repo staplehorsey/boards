@@ -444,3 +444,48 @@ drag's "stall" share reads higher with strokes (4–9%, was 1–2%), but that
 count compares with the editor's own record of the note, which moves in steps
 (12 px in a frame, then none); before, the drawn note never stood still
 because it was overshooting and coming back.
+
+## Round 4: recorded human motion
+
+A trackpad user still saw the cursor overshoot "in the direction of the motion" whenever
+they jumped it to a new object. To measure against how people really move, not against
+motion we made up, there is now a replay benchmark on open recorded data:
+
+- [SapiMouse](https://www.ms.sapientia.ro/~manyi/sapimouse/sapimouse.html): 120 people in
+  a browser (millisecond timestamps, mostly mice, some touchpads), 245 sessions, 486,215 moves;
+- the [Balabit Mouse Dynamics Challenge](https://github.com/balabit/Mouse-Dynamics-Challenge):
+  10 people over remote desktop.
+
+Neither is in the repository: download them, then
+
+```sh
+npx shadow-cljs compile motion-bench
+node target/bench/motion.cjs path/to/sapimouse [--links lan,50,150] [--limit N] [--verbose 1]
+```
+
+`src/test/bench/motion.cljs` sends each recorded trace as the app does (the throttle,
+stamped when sent), over each link of `parity/perf/realtime.mjs`, plays it back through
+`board.multiplayer.smooth` a frame at a time, and scores it. **Overshoot** is how far the
+drawn pointer goes past a stop (still for 100 ms after a move of 40 px or more), along the
+way it came, while the hand rests there, beyond the furthest the hand itself went in the
+100 ms before (people overshoot and correct too; that is not the playback's).
+`parity/perf/realtime.mjs --trace file` replays a recorded trace through the whole app
+instead: the editor's mouse follows it, and watchers record what they draw.
+
+| playback | data | stops | overshot > 2 px | overshoot p95 / max (median trace) |
+|---|---|---|---|---|
+| round 2 (dead reckoning) | SapiMouse, 40 sessions, LAN | 1,161 | 64.2% | 45.2 / 114.2 px |
+| round 2 | same, 150 ms link | 1,161 | 53.3% | 42.8 / 86.3 px |
+| round 3 (now) | SapiMouse, all 245, LAN / 50 / 150 | 7,286 | 0% | 0 / 0 px |
+| round 3 | Balabit, 40 sessions, LAN / 150 | 2,271 | 0.4% / 0.2% | 0 / 0.3 px |
+
+End to end, replaying a SapiMouse session through the app, the watchers' cursors did
+not overshoot either. What was seen is the round 2 playback; round 3 (e410ee1) no longer
+does it.
+
+Tried and not kept: stamping the pointer with when it was sampled rather than when its
+message is sent. Offline it cut the error at the drawn time five-fold (p95 9.5 → 1.6 px),
+but in the app it made remote drags worse (A/B on the same trace: mean error 2.2–2.8 →
+4.7–7.7 px, three to ten times as many frames going back). The pointer and the move it
+drives share one clock, and their samples come from different handlers at different
+moments, so stamping one of them differently puts them out of step.

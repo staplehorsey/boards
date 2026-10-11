@@ -212,7 +212,30 @@ function strokes(t, scale = 1) {
   }
   return {x, y};
 }
-const cursorPath = MOTION === 'sine'
+// `--trace file`: the pointer replays a recorded human trace (SapiMouse or Balabit CSV, as
+// src/test/bench/motion.cljs reads them), from `--trace-from` seconds in, fitted into the window.
+const TRACE = opt('trace', null) && (() => {
+  const lines = fs.readFileSync(opt('trace'), 'utf8').trim().split('\n');
+  const balabit = lines[0].startsWith('record timestamp');
+  const [ti, si, xi, yi] = balabit ? [1, 3, 4, 5] : [0, 2, 3, 4];
+  const from = +opt('trace-from', 0) * 1000;
+  let ev = lines.slice(1).map(l => l.split(',')).filter(c => c[si] === 'Move' || c[si] === 'Drag')
+    .map(c => [(balabit ? 1000 : 1) * +c[ti], +c[xi], +c[yi]]).filter(e => e.every(Number.isFinite) && e[1] < 65000 && e[2] < 65000);
+  const t0 = ev[0][0] + from;
+  ev = ev.filter(e => e[0] >= t0).map(([t, x, y]) => [t - t0, x, y]);
+  const xs = ev.map(e => e[1]), ys = ev.map(e => e[2]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const k = Math.min(1, 1000 / Math.max(1, x1 - x0), 640 / Math.max(1, y1 - y0));
+  return ev.map(([t, x, y]) => [t, 150 + (x - x0) * k, 120 + (y - y0) * k]);
+})();
+function traceAt(t) {
+  const ms = t * 1000;
+  let i = TRACE.findIndex(e => e[0] > ms);
+  if (i < 0) i = TRACE.length;
+  const [, x, y] = TRACE[Math.max(0, i - 1)];
+  return {x, y};
+}
+const cursorPath = TRACE ? traceAt : MOTION === 'sine'
   ? t => ({x: 650 + 260 * Math.sin(t * 2 * Math.PI / 2.4), y: 470 + 170 * Math.sin(t * 2 * Math.PI / 1.6)})
   : t => { const p = strokes(t); return {x: 600 + p.x, y: 430 + p.y}; };
 const dragPath = MOTION === 'sine'
@@ -325,8 +348,31 @@ function score(truth, drawn) {
       }
     }
   }
+  // Stops: still (within 1 px) for 100 ms after moving 40 px or more within 150 ms. How far the
+  // drawn pointer goes past each, along the way it came, while the true one rests there (drawn
+  // `lag` later), beyond the furthest the true one went itself in the 100 ms before (people
+  // overshoot and come back too).
+  const shoot = [];
+  for (let i = 1; i < truth.length; i++) {
+    const [t, p] = truth[i];
+    let j = i + 1;
+    while (j < truth.length && dist(truth[j][1], p) < 1) j++;
+    const end = j < truth.length ? truth[j][0] : t + 1000;
+    if (end - t < 100) continue;
+    let b = i;
+    while (b > 0 && truth[b][0] > t - 150) b--;
+    const q = truth[b][1], d = dist(p, q);
+    if (d < 40) continue;
+    const u = [(p[0] - q[0]) / d, (p[1] - q[1]) / d];
+    const proj = r => (r[0] - p[0]) * u[0] + (r[1] - p[1]) * u[1];
+    const own = Math.max(0, ...truth.filter(([tt]) => tt >= t - 100 && tt <= end).map(([, r]) => proj(r)));
+    const over = Math.max(0, ...drawn.filter(([tt]) => tt - best.d >= t && tt - best.d <= end).map(([, r]) => proj(r)));
+    shoot.push(Math.max(0, over - own));
+    i = j - 1;
+  }
   const secs = (drawn[drawn.length - 1][0] - drawn[0][0]) / 1000;
-  return {lag: best.d, err: r1(best.e), err95: r1(pct(best.es, 0.95)), ups: r1(changes / secs), stall: r1(100 * stall / (moving || 1)),
+  return {lag: best.d, stops: shoot.length, over95: r1(pct(shoot, 0.95)), overMax: r1(Math.max(0, ...shoot)),
+          overShare: r1(100 * shoot.filter(x => x > 2).length / (shoot.length || 1)), err: r1(best.e), err95: r1(pct(best.es, 0.95)), ups: r1(changes / secs), stall: r1(100 * stall / (moving || 1)),
           off95: r1(pct(offs, 0.95)), off: r1(Math.max(0, ...offs)), back,
           tele, jerk: r1(Math.sqrt(mean(acc.map(a => a * a)))), jerk0: r1(Math.sqrt(mean(acc0.map(a => a * a)))), frames: drawn.length};
 }
@@ -488,7 +534,7 @@ if (args.includes('--rescore')) {
   for (const f of fs.readdirSync(dir).filter(f => f.startsWith(`${LABEL}-`)).sort()) {
     const d = JSON.parse(fs.readFileSync(path.join(dir, f)));
     const truthObj = d.truthObj.filter(([t]) => t <= d.tUp);
-    const s = (x) => x ? `lag ${x.lag} err ${x.err}/${x.err95} upd/s ${x.ups} stall ${x.stall}% off ${x.off95}/${x.off} back ${x.back} tele ${x.tele} jerk ${x.jerk} (${x.jerk0})` : 'n/a';
+    const s = (x) => x ? `lag ${x.lag} err ${x.err}/${x.err95} upd/s ${x.ups} stall ${x.stall}% overshoot ${x.over95}/${x.overMax} (${x.overShare}% of ${x.stops} stops) off ${x.off95}/${x.off} back ${x.back} tele ${x.tele} jerk ${x.jerk} (${x.jerk0})` : 'n/a';
     const landed = d.truthObj.length ? d.truthObj[d.truthObj.length - 1][1] : null;
     const drop = dropScore(d.drawnObj, d.truthObj, landed, d.tUp, (score(truthObj, d.drawnObj.filter(([t]) => t <= d.tUp + 200)) || {lag: 0}).lag);
     console.log(f.replace('.json', '').padEnd(24), `cursor: ${s(score(d.truthCursor, d.drawnCursor))}`);
@@ -505,7 +551,7 @@ for (const key of profiles) {
   console.log(`editor: frames p50 ${r.editor.frameP50} p95 ${r.editor.frameP95} max ${r.editor.frameMax} ms; out ${r.editor.outBps} B/s (${r.editor.framesOutPerSec} frames/s), in ${r.editor.inBps} B/s`);
   for (const [name, w] of Object.entries(r)) {
     if (name === 'editor') continue;
-    const f = s => s ? `lag ${s.lag} err ${s.err}/${s.err95} upd/s ${s.ups} stall ${s.stall}% off ${s.off95}/${s.off} back ${s.back} tele ${s.tele} jerk ${s.jerk} (${s.jerk0})` : 'n/a';
+    const f = s => s ? `lag ${s.lag} err ${s.err}/${s.err95} upd/s ${s.ups} stall ${s.stall}% overshoot ${s.over95}/${s.overMax} (${s.overShare}% of ${s.stops} stops) off ${s.off95}/${s.off} back ${s.back} tele ${s.tele} jerk ${s.jerk} (${s.jerk0})` : 'n/a';
     console.log(`${w.role.padEnd(8)} cursor: ${f(w.cursor)}`);
     console.log(`${''.padEnd(8)} drag:   ${f(w.drag)}`);
     console.log(`${''.padEnd(8)} drop:   ${w.drop ? `max ${w.drop.max} settle ${w.drop.settle} ms tele ${w.drop.tele}` : 'n/a'}; in ${w.inBps} B/s (${w.framesInPerSec} frames/s), out ${w.outBps} B/s; buffer ${w.buffer ? `${w.buffer.delay} ms (gap ${w.buffer.gap}, late p50 ${w.buffer.late50} p90 ${w.buffer.late90})` : 'none'}`);

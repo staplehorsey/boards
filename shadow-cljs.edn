@@ -28,6 +28,11 @@
    :release {:compiler-options {:optimizations :simple}}
    :dev {:closure-defines {parity.probe/enabled true}}}
 
+:motion-bench
+  {:target :node-script
+   :output-to "target/bench/motion.cjs"
+   :main bench.motion/main}
+
   :test
   {:target :node-test
    :output-to "target/test/node-tests.cjs"
