@@ -15,7 +15,6 @@
             [app.version :as version]
             [app.version.state]
             [items.realtime.state :as realtime]
-            [local.backups :as backups]
             [local.desktop :as desktop]
             [local.library :as library]
             [local.portability :as portability]
@@ -69,7 +68,6 @@
   (library/watch-persistence!)
   (library/persist! @flow/app-db)
   (render!)
-  (backups/install!)
   (portability/install!)
   (desktop/install!)
   (tour/install!)

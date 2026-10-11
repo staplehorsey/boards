@@ -1,8 +1,7 @@
 (ns local.portability
   "Export and import of `.boards` files in the local library: a board, a
   folder or the whole library goes out with the uploads it references, and
-  a `.boards` file (or a legacy `boards-backup-v1` backup) comes in as
-  copies, under My boards or a chosen folder.
+  a `.boards` file comes in as copies, under My boards or a chosen folder.
 
   In a browser files are downloaded and chosen with a file input; in the
   desktop app the preload bridge (`window.boardsDesktop`) shows native
@@ -250,7 +249,7 @@
         (.then (fn [^js body] (.-items body))))))
 
 (defn import-bytes!
-  "Imports a `.boards` file or legacy backup (Uint8Array) as copies under
+  "Imports a `.boards` file (Uint8Array) as copies under
   `parent-id` (My boards when nil). Returns a promise of the number of
   imported items."
   ([bytes] (import-bytes! bytes nil))
@@ -265,9 +264,9 @@
       (.catch #(notify! (str "Could not import " (.-name file) ": " (.-message %))))))
 
 (defn importable-file?
-  "Whether `file` is one `import!` reads: a `.boards` file or a legacy backup."
+  "Whether `file` is one `import!` reads: a `.boards` file."
   [^js file]
-  (boolean (re-find #"(?i)\.(boards|json)$" (.-name file))))
+  (boolean (re-find #"(?i)\.boards$" (.-name file))))
 
 (defn import-files!
   "Imports the importable ones of `files` (dropped on a folder) under `parent-id`."
@@ -281,7 +280,7 @@
   (let [el (js/document.createElement "input")]
     (set! (.-id el) "boards-import-file")
     (set! (.-type el) "file")
-    (set! (.-accept el) ".boards,.json,application/zip,application/json")
+    (set! (.-accept el) ".boards,application/zip")
     (set! (.-hidden el) true)
     (set! (.-onchange el) (fn [e]
                             (when-let [file (aget (.. e -target -files) 0)]

@@ -2,16 +2,13 @@
 // workspace.export of a board and of the whole workspace, workspace.import
 // as copies (fresh ids, connector ends and uploads pointing at the copies,
 // the uploads themselves copied), arriving live in the open app; the
-// Settings → Export & import tab end to end; the MCP export/import tools;
-// and importing the desktop's legacy backup fixture.
+// Settings → Export & import tab end to end; and the MCP export/import tools.
 //
 //   node tests/server/portability.mjs     (needs a server: see tests/server/lib.mjs)
 import {readFile} from 'node:fs/promises';
 import {inflateRawSync} from 'node:zlib';
-import path from 'node:path';
 import {BASE, assert, login, run, step, waitFor} from './lib.mjs';
 
-const ROOT = path.resolve(new URL('../..', import.meta.url).pathname);
 const dialog = page => page.getByRole('dialog', {name: 'Workspace settings'});
 
 function unzip(bytes) {
@@ -146,25 +143,15 @@ await run('.boards export and import', async browser => {
     assert.deepEqual(kids.map(k => k.title), ['Port test']);
   });
 
-  await step('the desktop legacy backup imports, with its image', async () => {
-    const legacy = await readFile(path.join(ROOT, 'tests/desktop/fixtures/mixed-board.json'));
-    const r = await call(page, `/api/workspace.import?workspace-id=${workspace}`, {bytes: legacy});
-    assert.equal(r.status, 200, JSON.stringify(r.json));
-    assert.ok(r.json.items >= 5, JSON.stringify(r.json));
-    assert.equal(r.json.assets, JSON.parse(legacy).assets.length);
-    const root = r.json.roots[0]['item-id'];
-    const kids = await api(page, 'items.list', {'parent-id': root});
-    const img = kids.find(k => k.data.includes('~:image'));
-    assert.ok(img, 'the image object');
-    assert.ok(!img.data.includes('/local/assets/'), 'the image points at the server');
-    const src = img.data.match(/https?:\/\/[^"]+\/assets\/[0-9a-f-]{36}/)[0];
-    assert.equal(await page.evaluate(async src => (await fetch(src)).status, src), 200);
-  });
-
   await step('bad files are refused with a message', async () => {
     const r = await call(page, `/api/workspace.import?workspace-id=${workspace}`, {bytes: Buffer.from('hello')});
     assert.equal(r.status, 400);
     assert.match(r.json.message, /Not a \.boards file/);
+    // Old JSON backups (boards-backup-v1) are no longer read.
+    const old = await call(page, `/api/workspace.import?workspace-id=${workspace}`,
+      {bytes: Buffer.from(JSON.stringify({format: 'boards-backup-v1', document: {data: '[]'}, assets: []}))});
+    assert.equal(old.status, 400);
+    assert.match(old.json.message, /Not a \.boards file/);
   });
 
   await step('Settings → Export & import: download the workspace, import it back', async () => {

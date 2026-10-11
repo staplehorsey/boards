@@ -2,8 +2,9 @@
 // Builds tests/desktop/fixtures/mixed-board.json by driving the reference app
 // (dist/) with real input: one board with a sticky note, a shape, a text, a
 // connector between the sticky and the shape, and an uploaded image. Saved
-// in the legacy local backup format (boards-backup-v1: the library snapshot
-// and its assets as base64), which the round-trip test seeds a library from.
+// as the reference's backup shape (the library snapshot and its assets as
+// base64), which the round-trip and sample tests seed a library from (the
+// app itself no longer imports that format).
 //   node tests/desktop/make-fixture.mjs
 import {writeFile, mkdir} from 'node:fs/promises';
 import path from 'node:path';
