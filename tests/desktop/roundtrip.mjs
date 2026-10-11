@@ -9,8 +9,7 @@
 //   3. it's imported twice into an empty library B from the My boards menu,
 //      and each copy is compared with the original: same objects and data,
 //      fresh ids, connector ends and image uploads pointing at the copies;
-//   4. B is reloaded (the copies persist), and the legacy backup itself
-//      imports too.
+//   4. B is reloaded (the copies persist).
 //
 //   node tests/desktop/roundtrip.mjs [--root target/next] [--screenshots DIR]
 import {readFile, mkdir} from 'node:fs/promises';
@@ -248,7 +247,7 @@ await check('importing again makes another copy', async () => {
   assert.equal(new Set(ids).size, ids.length, 'all ids distinct');
 });
 
-// 4. Persistence and the legacy format.
+// 4. Persistence.
 await check('imported boards persist across a reload', async () => {
   await b.waitForTimeout(500);
   await b.reload();
@@ -256,14 +255,6 @@ await check('imported boards persist across a reload', async () => {
   const copies = boards(await libraryDocument(b)).filter(x => x.objects[':simple-note']);
   assert.equal(copies.length, 2);
   assert.ok(await b.locator('[id^=navbar] [data-wc=item]').count() >= 3, 'navbar lists the boards');
-});
-await check('a legacy boards-backup-v1 file imports as a copy', async () => {
-  await importFile(b, FIXTURE);
-  const copies = boards(await libraryDocument(b)).filter(x => x.objects[':simple-note']);
-  assert.equal(copies.length, 3);
-  const assetsB = await storedAssets(b);
-  for (const copy of copies) compareCopy(original, copy, assetsA, assetsB);
-  if (shots) await b.screenshot({path: path.join(shots, 'legacy-imported.png')});
 });
 await check('no page errors', async () => {
   assert.deepEqual([...a.errors, ...b.errors], []);

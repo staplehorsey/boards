@@ -815,11 +815,11 @@
       "It opens in any Boards: another workspace, another server or the desktop app."]
      [primary {:on-click settings/export!} "Export workspace"]
      [:div {:style {:margin-top "24px"}} [heading "Import"]]
-     [hint "Add the boards from a .boards file (or an older Boards backup) to this workspace. "
+     [hint "Add the boards from a .boards file to this workspace. "
       "Importing makes copies: nothing here is replaced."]
      (when-let [notice (get-value :notice)] [hint notice])
      [:label {:style {:display :inline-block}}
-      [:input {:type :file :accept ".boards,.zip,.json" :aria-label "Import a .boards file" :disabled (not admin?)
+      [:input {:type :file :accept ".boards,.zip" :aria-label "Import a .boards file" :disabled (not admin?)
                :on-change #(do (settings/import! (aget (.. % -target -files) 0)) (set! (.. % -target -value) ""))}]]]))
 
 ;; ---------------------------------------------------------------------------

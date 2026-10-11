@@ -142,7 +142,6 @@ assets/<id>        uploaded files
 - **Import** reads into any workspace. Ids are remapped, so importing twice
   makes copies instead of clashing. Members and shares aren't carried over;
   only content is.
-- The old local backup format (`boards-backup-v1`) imports too.
 - Uploads are referred to inside items by URLs ending in `/assets/<id>`
   (a server's `https://host/assets/<id>`, the desktop's
   `/local/assets/<id>`). Importers store the files again and point those

@@ -10,9 +10,8 @@
 
   This namespace holds the shared, side-effect-free parts: a small zip
   writer/reader (stored or deflated entries, through the platform's
-  CompressionStream), encoding and decoding `.boards` files and the legacy
-  `boards-backup-v1` JSON backups, and the id remapping that makes imports
-  copies."
+  CompressionStream), encoding and decoding `.boards` files, and the id
+  remapping that makes imports copies."
   (:require [app.transit :as transit]
             [clojure.string :as str]
             [goog.object :as gobj]
@@ -209,27 +208,12 @@
                   {:name "items.ndjson" :bytes (utf8 (str (str/join "\n" (map item->line items)) "\n"))}]
                  (for [{:keys [id bytes]} assets] {:name (str "assets/" id) :bytes bytes})))))
 
-(defn- base64->bytes [data]
-  (js/Uint8Array.from (js/atob data) #(.charCodeAt % 0)))
-
-(defn- decode-legacy
-  "A `boards-backup-v1` JSON backup: the library snapshot and base64 assets."
-  [^js backup]
-  (when-not (and (string? (.-format backup)) (str/ends-with? (.-format backup) "-backup-v1")
-                 (array? (.-assets backup)) (some-> (.-document backup) .-data string?))
-    (throw (js/Error. "Unrecognized backup")))
-  {:manifest {:format (.-format backup) :scope "library"}
-   :items (vec (transit/read (.. backup -document -data)))
-   :assets (vec (for [^js a (.-assets backup)]
-                  {:id (.-id a) :type (.-type a) :bytes (base64->bytes (.-data a))}))})
-
 (defn decode
-  "The contents of a `.boards` file or a legacy JSON backup (Uint8Array), as
-  a promise of {:manifest :items :assets [{:id :type :bytes}]}."
+  "The contents of a `.boards` file (Uint8Array), as a promise of
+  {:manifest :items :assets [{:id :type :bytes}]}."
   [^js bytes]
   (if-not (zip? bytes)
-    (js/Promise.resolve (decode-legacy (try (js/JSON.parse (utf8-str bytes))
-                                            (catch :default _ (throw (js/Error. "Not a .boards file"))))))
+    (js/Promise.reject (js/Error. "Not a .boards file"))
     (-> (unzip bytes)
         (.then (fn [entries]
                  (let [manifest (some-> (get entries "manifest.json") utf8-str js/JSON.parse (js->clj :keywordize-keys true))]

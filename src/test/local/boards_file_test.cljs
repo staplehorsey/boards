@@ -45,6 +45,13 @@
           (.catch #(is false (str %)))
           (.finally done)))))
 
+(deftest old-json-backups-are-not-read
+  (async done
+    (-> (boards-file/decode (.encode (js/TextEncoder.) (js/JSON.stringify #js {:format "boards-backup-v1" :document #js {:data "[]"} :assets #js []})))
+        (.then #(is false "decoded"))
+        (.catch #(is (= "Not a .boards file" (.-message %))))
+        (.finally done))))
+
 (deftest remap-makes-copies
   (let [{:keys [items assets roots]} (boards-file/remap items [{:id asset-id :type "image/png"}])
         by-type (group-by #(get-in % [:data :object-type]) items)

@@ -365,7 +365,7 @@ async function chooseBoardsFile(win) {
     buttonLabel: 'Import',
     defaultPath: exportFolder(),
     properties: ['openFile'],
-    filters: [{name: 'Boards files', extensions: ['boards', 'json']}]
+    filters: [{name: 'Boards files', extensions: ['boards']}]
   });
   return canceled || !filePaths?.length ? null : filePaths[0];
 }
