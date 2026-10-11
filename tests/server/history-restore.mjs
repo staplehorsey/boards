@@ -120,21 +120,32 @@ await run('history restore', async browser => {
     const sessions = c.get(c.deref($CLJS.uni.flow.app_db), kw('sessions', 'board.history.state'));
     return c.get(c.get(sessions, c.first(c.keys(sessions))), kw('selected'));
   });
-  const back = async (want, label) => {
-    for (let i = 0; i < 60; i++) {
-      if (want(await snapshot())) return;
-      const before = await selected();
-      await page.locator('[aria-label="Previous step"]').click();
-      await waitFor(async () => (await selected()) !== before, {message: 'a step back'});
-    }
-    throw new Error(`no change with ${label}`);
+  // Selects the newest change whose live objects are `ids` (with `oldest`, the oldest), as the
+  // timeline would.
+  const back = async (ids, label, {oldest = false} = {}) => {
+    const ktag = await page.evaluate(([want, oldest]) => {
+      const c = $CLJS.cljs.core, kw = (n, ns) => ns ? c.keyword(ns, n) : c.keyword(n), flow = $CLJS.uni.flow;
+      const pane = c.first(c.keys(c.get(c.deref(flow.app_db), kw('sessions', 'board.history.state'))));
+      const session = () => c.get(c.get(c.deref(flow.app_db), kw('sessions', 'board.history.state')), pane);
+      const ktags = c.into_array(c.map(e => c.get(e, kw('ktag')), c.get(session(), kw('entries'))));
+      if (!oldest) ktags.reverse();
+      const has = ktag => {
+        flow.dispatch_sync(kw('select-change', 'board.history.state'), pane, ktag);
+        const s = flow.sub(c.deref(flow.app_db), kw('selected-snapshot', 'board.history.state'), pane);
+        return c.into_array(c.map(o => String(c.get(o, kw('item-id'))), c.remove(o => c.get(o, kw('deleted')), c.vals(s)))).sort().join() === want;
+      };
+      const found = ktags.find(has) ?? null;
+      if (found != null) flow.dispatch_sync(kw('select-change', 'board.history.state'), pane, found);
+      return found;
+    }, [[...ids].sort().join(), oldest]);
+    assert.ok(ktag != null, `no change with ${label}`);
   };
   const restore = async () => {
     await page.locator('[aria-label="Restore this version of the board"]').click();
     await page.locator('[data-wc="history-timeline"]').waitFor({state: 'detached'});
   };
 
-  let all, emptyA, emptyB, fullA, fullB;
+  let all, agents, emptyA, emptyB, fullA, fullB;
 
   await step('objects of every kind, drawn', async () => {
     await mcp('add_objects', {board_id: boardId, objects: [
@@ -149,6 +160,8 @@ await run('history restore', async browser => {
       {type: 'image', x: 820, y: 80, data_base64: png(), file_name: 'red.png'},
       {type: 'shape', shape: 'ellipse', x: 1000, y: 260, width: 120, height: 80}
     ]});
+    await waitFor(async () => (await live(page)).length >= 10, {message: 'the agent\'s objects'});
+    agents = (await live(page)).map(o => o.id);
     // A note typed here and a table pasted here.
     await tool(page, 'Sticky note');
     await page.mouse.click(1000, 420);
@@ -187,7 +200,7 @@ await run('history restore', async browser => {
     emptyA = await steady(page);
     emptyB = await steady(bob.page);
     await openHistory();
-    await back(ids => ids.length === all.length, 'every object');
+    await back(all, 'every object');
     await restore();
     await waitFor(async () => (await live(page)).map(o => o.id).sort().join() === all.join(), {message: 'restored in the store'});
     await looks(page, fullA, 'restored');
@@ -205,7 +218,7 @@ await run('history restore', async browser => {
     await deleteAll();
     await looks(page, emptyA, 'deleted again');
     await openHistory();
-    await back(ids => ids.length === all.length, 'every object');
+    await back(all, 'every object');
     await restore();
     await looks(page, fullA, 'restored again');
     await page.keyboard.press('ControlOrMeta+z');
@@ -225,7 +238,7 @@ await run('history restore', async browser => {
     await mcp('delete_objects', {board_id: boardId, ids: [sticky.id]});
     await waitFor(async () => !(await live(page)).some(o => o.id === sticky.id || o.id === connector.id), {message: 'the sticky and its connector gone'});
     await saved(page);
-    // Bob adds a note of his own and moves the typed one.
+    // Bob adds a note of his own.
     await tool(bob.page, 'Sticky note');
     await bob.page.mouse.click(420, 560);
     await editing(bob.page);
@@ -234,7 +247,7 @@ await run('history restore', async browser => {
     await waitFor(async () => (await live(page)).some(o => o.text === 'Bob was here'), {message: 'Bob\'s note for Alice'});
     await saved(bob.page);
     await openHistory();
-    await back(ids => ids.includes(sticky.id) && ids.length === all.length, 'the sticky before it went');
+    await back(all, 'the sticky before it went');
     await restore();
     await waitFor(async () => (await live(page)).map(o => o.id).sort().join() === all.join(), {message: 'the version restored'});
     await looks(page, fullA, 'one object restored');
@@ -242,6 +255,29 @@ await run('history restore', async browser => {
     await page.keyboard.press('ControlOrMeta+z');
     await waitFor(async () => (await live(page)).some(o => o.text === 'Bob was here') && !(await live(page)).some(o => o.id === sticky.id),
       {message: 'the restore undone'});
+  });
+
+  await step('restoring and copying the agent\'s first version: drawn here, though it had no drawing', async () => {
+    // The earliest change with all the agent's objects: as the agent wrote them, before this
+    // app drew them (and wrote the drawing back).
+    const rawest = () => back(agents, 'the agent\'s objects', {oldest: true});
+    const drawn = async (p, label) => {
+      await waitFor(async () => { const l = await live(p); return l.length > 0 && l.every(o => o.rendered); }, {message: `${label}: every object drawn`});
+      await waitFor(async () => reds(await canvas(p)) > 500, {message: `${label}: the image on the canvas`});
+    };
+    await openHistory();
+    await rawest();
+    await restore();
+    await waitFor(async () => (await live(page)).map(o => o.id).sort().join() === [...agents].sort().join(), {message: 'the agent\'s version'});
+    await drawn(page, 'restored');
+    await drawn(bob.page, 'restored for Bob');
+    await saved(page);
+    await openHistory();
+    await rawest();
+    await page.locator('[aria-label="Make a new board of this version"]').click();
+    await waitFor(async () => (await page.evaluate(() => window.__boards.selectedId())) !== boardId, {message: 'the copy open'});
+    await waitFor(async () => (await live(page)).length === agents.length, {message: 'the copy\'s objects'});
+    await drawn(page, 'the copy');
   });
 
   await step('a doc: a deleted paragraph comes back', async () => {

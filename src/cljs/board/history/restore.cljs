@@ -40,6 +40,21 @@
       (assoc-in object [:data :order] (vindex/free-key index item-id key))
       object)))
 
+(defn- drawn
+  "`objects` of board `board-id`, drawn again against the board as it will be
+  with them (connectors route to the objects they join, which may be coming
+  too; a table draws from its rows). A version an agent wrote has no drawing
+  of its own. Original: VJ and TJ render what they save. Items of `elsewhere`
+  (by id) stand in for what the board lacks."
+  [db board-id objects & [elsewhere]]
+  (let [ctx (cond-> (placeholder/render-context
+                     (reduce (fn [db o] (assoc-in db [:items board-id :woc :items (:item-id o)] o)) db objects)
+                     board-id)
+              elsewhere (update :lookup (fn [lookup] #(or (lookup %) (get elsewhere %)))))]
+    (for [o objects]
+      (try (render/render-object o ctx)
+           (catch :default e (js/console.warn "Could not render object" e) o)))))
+
 (defn restore-snapshot
   "Makes the board as the selected change had it: objects it did not have
   (or had deleted) are deleted, and the others are put back as they were,
@@ -76,15 +91,7 @@
                        :let [now (item db id)]
                        :when (not= o now)]
                    (order-free db (restored o now)))
-            ;; Drawn against the board as it will be (connectors route to the
-            ;; objects they join, which may be coming back too).
-            ctx (placeholder/render-context
-                 (reduce (fn [db o] (assoc-in db [:items file-id :woc :items (:item-id o)] o)) db back)
-                 file-id)
-            db (reduce (fn [db o]
-                         (upd/update-object db (try (render/render-object o ctx)
-                                                    (catch :default e (js/console.warn "Could not render object" e) o))))
-                       db back)]
+            db (reduce upd/update-object db (drawn db file-id back))]
         (-> db
             undo/reg-checkpoint
             (history/exit-history-mode pane-id))))))
@@ -116,7 +123,12 @@
     (if-not (and selected objects parent)
       db
       (let [new-file (file/new-file parent :board (select-keys (:data board) [:title :font-family]))
-            db (create/create-file db new-file {})]
-        (reduce (fn [db o] (upd/update-object db o)) db (vals (remap-ids objects (:item-id new-file))))))))
+            board-id (:item-id new-file)
+            db (create/create-file db new-file {})
+            copies (vals (remap-ids (into {} (remove (comp :deleted val)) objects) board-id))]
+        ;; (A table's copy keeps to the rows it had: they are not copied, and it is
+        ;; drawn from them as the change had them.)
+        (reduce (fn [db o] (upd/update-object db o)) db
+                (drawn db board-id copies (flow/sub db :board.history.state/selected-table-items pane-id)))))))
 
 (flow/reg-event :board.history.state/fork-snapshot fork-snapshot)
