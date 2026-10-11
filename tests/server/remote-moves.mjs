@@ -185,19 +185,22 @@ await run('remote moves', async browser => {
       };
       requestAnimationFrame(frame);
     }, [boardId, id]);
-    // The middle of the note on Alice's screen (her view may have moved).
+    // The middle of the note on Alice's screen (her view may have moved). The drag goes 300 px
+    // right, or left when that would end in the band by the window's edge where the view pans
+    // (auto-pan): the note then runs on, ever faster, which is not the glide this is about.
     const at = await screenOf(alice.page, x + width / 2, y + height / 2);
+    const dir = at.x + 300 < (alice.page.viewportSize().width - 100) ? 1 : -1;
     await alice.page.mouse.move(at.x, at.y);
     await alice.page.mouse.down();
-    for (let i = 1; i <= 30; i++) { await alice.page.mouse.move(at.x + i * 10, at.y); await alice.page.waitForTimeout(16); }
+    for (let i = 1; i <= 30; i++) { await alice.page.mouse.move(at.x + dir * i * 10, at.y); await alice.page.waitForTimeout(16); }
     await alice.page.mouse.up();
-    await waitFor(async () => (await objects(bob.page)).find(o => o.id === id).rect.x > x + 250, {message: 'the move saved at Bob'});
+    await waitFor(async () => dir * ((await objects(bob.page)).find(o => o.id === id).rect.x - x) > 250, {message: 'the move saved at Bob'});
     await bob.page.waitForTimeout(800);
     const xs = await bob.page.evaluate(() => window.__glide.map(([, x]) => x));
     const moved = xs.filter((v, i) => i && v !== xs[i - 1]).length;
     // (A prediction past a late message may give back a little; going back to the start, ~300 px, is what this is about.)
-    const backs = xs.filter((v, i) => i && v < xs[i - 1] - 20).length;
-    console.log(`Bob drew the note at ${moved} places; went back ${backs} times; ended at ${xs[xs.length - 1]} (from ${x})`);
+    const backs = xs.filter((v, i) => i && dir * (v - xs[i - 1]) < -20).length;
+    console.log(`Bob drew the note at ${moved} places; went back ${backs} times; ended at ${xs[xs.length - 1]} (from ${x}, ${dir > 0 ? 'right' : 'left'})`);
     assert.ok(moved >= 15, 'drawn moving on many frames, not at each message only');
     assert.equal(backs, 0, 'never back towards where it started');
     assert.equal(Math.round(xs[xs.length - 1]), Math.round((await objects(bob.page)).find(o => o.id === id).rect.x), 'it rests where it is saved');
