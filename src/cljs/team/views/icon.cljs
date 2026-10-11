@@ -3,7 +3,8 @@
   team, the picker under it. Original: the team's icon through XBe (ZPi,
   main.js:365770; the icon is the team's `:icon`, default multiple-11, and its
   color `:color`)."
-  (:require [common.tooltip :refer [tooltip]]
+  (:require [clojure.string :as str]
+            [common.tooltip :refer [tooltip]]
             [icon.views :as icon-glyph]
             [items.icon.views :as picker]
             [reagent.core :as r]
@@ -30,9 +31,14 @@
   on-color-change."
   [{:keys [team section-id]}]
   (r/with-let [open? (r/atom false)
+               team- (atom team)
                toggle! (fn []
-                         (when-not @open? (picker/reset-picker!))
+                         (when-not @open?
+                           (let [team @team-]
+                             (picker/reset-picker! {:icon-name (or (:icon team) default-icon)
+                                                    :default-search (some-> (:name team) str/lower-case)})))
                          (swap! open? not))]
+    (reset! team- team)
     (let [update! (fn [changes] (flow/dispatch :team.state.workspace-teams/update-team (:team-id team) changes))]
       [:div {:class (css :display :flex :flex-grow 0 :flex-shrink 0 :position :relative :border-radius "4px")}
        [tooltip {:tooltip (when-not @open? "Change icon") :alignment :bottom :distance 19}

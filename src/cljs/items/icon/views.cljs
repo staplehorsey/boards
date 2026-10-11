@@ -75,5 +75,15 @@
                            :on-cancel on-close
                            :footer [colors-row item-id props]}]]]]))
 
-(defn reset-picker! []
-  (flow/dispatch-sync ::icon-state/reset-tool instance-id))
+(defn reset-picker!
+  "Starts the picker on the icon shown (`icon-name`, which becomes a recent icon, so the picker
+  has it to show), filled, with up to 6 recent icons and `default-search` (the item's title,
+  in lower case) searched, or no search when nothing matches it. Original: the lU of VBe's
+  click handler."
+  ([] (reset-picker! nil))
+  ([{:keys [icon-name default-search]}]
+   (flow/dispatch-sync ::icon-state/reset-tool instance-id
+                       :selected-icon-names (when icon-name [icon-name])
+                       :deco :fill
+                       :max-recent-icons 6
+                       :default-search default-search)))

@@ -2,16 +2,24 @@
   "Item icons shown in lists (original: items.views.meta, $W.hU/$W.yY)."
   (:require [clojure.string :as str]
             [icon.views :as icon-views]
+            [items.icon.state :as icon-state]
             [items.model :as model]
             [uni.core :refer [css cx]]))
 
-(defmulti icon-name "The icon an item shows, by item type (nil: none)." :item-type)
-(defmethod icon-name :default [item] (get-in item [:data :icon-name]))
+(defmulti icon-name
+  "The icon an item shows, by item type: its own, else its type's. Original:
+  items.views.meta/icon-name (sXd), by default $W.Ao."
+  :item-type)
+(defmethod icon-name :default [item] (icon-state/icon-name item))
 
-(defmulti icon-color "The icon color, by item type." :item-type)
-(defmethod icon-color :default [item] (get-in item [:data :color]))
+(defmulti icon-color
+  "The icon color, by item type. Original: items.views.meta/icon-color (tXd), by
+  default $W.Co."
+  :item-type)
+(defmethod icon-color :default [item] (icon-state/item-color item))
 
-;; Rendering a chosen icon (hXd): the icon library's icon (see icon.state). Emoji icons aren't ported.
+;; Rendering an item's icon (hXd): the icon library's icon (see icon.state). (The original's
+;; item icons are its icon library's only: emoji are for text and reactions.)
 (defn- icon-glyph [{:keys [icon-name color size elevated? style class]}]
   [icon-views/glyph {:icon-name icon-name :color color :size size :elevated? elevated? :style style :class class}])
 
@@ -30,19 +38,6 @@
   ([item] (item-icon item nil))
   ([item props]
    [icon-frame (assoc props :color (or (:color props) (icon-color item)) :icon-name (icon-name item))]))
-
-(defmulti default-icon-name
-  "The icon an item shows when it has none of its own. Original: YSa
-  (items.model), read through $W.Ao."
-  :item-type)
-(defmethod default-icon-name :default [item] (get-in item [:data :icon-name]))
-(defmethod default-icon-name :section [item] (or (get-in item [:data :icon-name]) "lock"))
-(defmethod default-icon-name :trash [item] (or (get-in item [:data :icon-name]) "wx-trash"))
-;; Original: YSa :multipage (the template library's "wx-templates-v2" doesn't apply).
-(defmethod default-icon-name :multipage [item] (or (get-in item [:data :icon-name]) "wx-boards-folder-tabbed"))
-(defmethod default-icon-name :folder [item] (or (get-in item [:data :icon-name]) "wx-boards-folder"))
-;; Original: the file meta's :icon-name, else "file-text".
-(defmethod default-icon-name :file [item] (or (get-in item [:data :icon-name]) "file-text"))
 
 (def ^:private title-colors
   "Original: bTe."
