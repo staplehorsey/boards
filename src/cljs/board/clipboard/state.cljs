@@ -2,7 +2,7 @@
   "Copying objects within a board. Original: board.clipboard.state
   (duplicate-selected-objects ymf, paste-objects Vlf/Slf; main.js:270458-270850).
   Copy, cut and paste go through the system clipboard: the copied objects
-  travel in its HTML as transit (qGg, rGg) and paste back at a step from
+  travel in its HTML as EDN (qGg, rGg) and paste back at a step from
   where they were, a step further on each repeated paste, or in the middle
   of the view when that would be out of sight (Slf).
   A paste of the copied objects goes into the one section selected or the
@@ -290,10 +290,6 @@
   (the table's cells use it too, board.table.clipboard). Original: data-whi-clipboard."
   "data-whi-clipboard")
 
-(def ^:private old-payload-attr
-  "What this app wrote before it took the original's: the same map as transit. Still read."
-  "data-boards-objects")
-
 (defn object-text
   "The plain text of `object`'s blocks. Original: pGg."
   [object]
@@ -357,14 +353,10 @@
        (catch :default _ nil)))
 
 (defn read-payload
-  "The objects (and copy id) in clipboard `html`, if it came from a board: the original's EDN, or
-  what this app wrote before it (transit)."
+  "The objects (and copy id) in clipboard `html`, if it came from a board: the original's EDN."
   [html]
-  (when html
-    (or (when-let [[_ data] (re-find (re-pattern (str payload-attr "=\"([^\"]*)\"")) html)]
-          (read-edn-payload data))
-        (when-let [[_ data] (re-find (re-pattern (str old-payload-attr "=\"([^\"]*)\"")) html)]
-          (try (transit/read (gstring/unescapeEntities data)) (catch :default _ nil))))))
+  (when-let [[_ data] (and html (re-find (re-pattern (str payload-attr "=\"([^\"]*)\"")) html))]
+    (read-edn-payload data)))
 
 (defn- top-level
   "The objects not nested in another of `objects`."
