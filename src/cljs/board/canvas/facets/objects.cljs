@@ -236,7 +236,7 @@
   [f instance id on-first-render]
   (let [vk (facet/viewport-key instance)
         file-id (:file-id vk)
-        sprite-layer (:sprite-layer instance)
+        ^js sprite-layer (:sprite-layer instance)
         dirty (r/atom 0)
         last-draw (volatile! nil)
         first? (atom true)]
@@ -256,8 +256,14 @@
                       (when (and first-run? object (= :frame (draw/object-type object)) (:frame-label-layer instance))
                         (track-frame-label! f instance id))
                       (when first-run? (reset! first? false))
-                      (when (and snapshot? (nil? object))
-                        (remove-object-sprite! sprite-layer {:item-id id}))
+                      ;; Gone: not in the selected change, or out of the render copy (a
+                      ;; deletion from the server takes it out, board.state.sync). What was
+                      ;; drawn last is forgotten too, so a later copy draws in full rather
+                      ;; than moving a sprite that is no longer there.
+                      (when (nil? object)
+                        (vreset! last-draw nil)
+                        (.removeSprite sprite-layer (str id))
+                        (.removeSprite sprite-layer (str id "-o")))
                       (when object
                         (if-let [delta (<sub :board.object.state.moving/movement-delta id)]
                           ;; A fast move: the sprite only moves.
