@@ -506,7 +506,8 @@ pub fn tools() -> Vec<Value> {
     let t = |name: &str, desc: &str, props: Value, req: &[&str]| json!({ "name": name, "description": desc,
         "inputSchema": { "type": "object", "properties": props, "required": req } });
     vec![
-        t("flowchart_create", "Create one flowchart on a board from Mermaid syntax (graph TD | LR | RL | BT). Shapes: [rect] {diamond} ([pill]) ((ellipse)) {{hexagon}} [(cylinder)] [/parallelogram/]; links: --> (arrow), --- (line), -.-> (dotted), ==> (thick), <--> (both ends), -->|label| or -- label -->; subgraph … end makes a section. All nodes must be connected in a single graph: call once per graph. Laid out around x, y. Answers the created ids.",
+        t("flowchart_create", "Create one flowchart on a board from Mermaid syntax (graph TD | LR | RL | BT). Shapes: [rect] {diamond} ([pill]) ((ellipse)) {{hexagon}} [(cylinder)] [/parallelogram/]; links: --> (arrow), --- (line), -.-> (dotted), ==> (thick), <--> (both ends), -->|label| or -- label -->; subgraph … end makes a section. All nodes must be connected in a single graph: call once per graph. Laid out in layers around x, y, \
+shapes sized to their text, each link routed around the shapes with room for its label. Answers the created ids, boxes and layout_report.",
           json!({"board_id": id, "mermaid": {"type": "string"}, "x": {"type": "number"}, "y": {"type": "number"}}), &["board_id", "mermaid"]),
         t("sequence_diagram_create", "Create a sequence diagram on a board from Mermaid syntax: sequenceDiagram, participant/actor A as Name, messages A->>B: text (->> arrow, -->> dashed, -x cross, -) async, -> line). Notes and blocks (loop, alt) are left out. Answers the created id.",
           json!({"board_id": id, "mermaid": {"type": "string"}, "x": {"type": "number"}, "y": {"type": "number"}}), &["board_id", "mermaid"]),

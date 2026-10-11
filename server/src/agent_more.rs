@@ -38,7 +38,7 @@ fn object_schema() -> Value {
             "pos": {"type": "number", "description": "wireframe slider, progress-bar, stars: how far, 0 to 1"},
             "ref": {"type": "string", "description": "a name later objects of this call (connectors, parents) can use for this one"},
             "x": {"type": "number"}, "y": {"type": "number"},
-            "width": {"type": "number"}, "height": {"type": "number"},
+            "width": {"type": "number", "description": "default: the type's (sticky 240, shape 192 widened for long text), grown to fit the text"}, "height": {"type": "number"},
             "text": {"type": "string", "description": "text; newlines start paragraphs. A stack's or card's title; a mind map's root text"},
             "blocks": {"type": "array", "description": "rich text instead of text: strings, or {tag: p|ul|ol|checklist, text | runs: [string | {text, bold, italic, underline, strike, code, highlight, href}], checked}"},
             "color": {"type": "string", "description": "yellow, blue, green, orange, purple, red, white, silver, light-gray, default, ... (a card color for a stack's cards)"},
@@ -100,11 +100,13 @@ pub fn tools() -> Vec<Value> {
         json!({ "name": name, "description": desc, "inputSchema": { "type": "object", "properties": props, "required": req } })
     };
     vec![
-        t("add_objects", "Adds objects to a board: stickies, shapes, text (with lists, checklists and marks), sections and frames, mind maps (root and branches), connectors between objects (with labels), links (with their page's title and icon), card stacks and cards, images (by URL or data), freehand pen strokes (points), and wireframe components (element: buttons, inputs, tabs, sliders, shapes...). Objects may name themselves with `ref` so connectors and parents later in the list can use them. Answers the ids and the refs.",
+        t("add_objects", "Adds objects to a board: stickies, shapes, text (with lists, checklists and marks), sections and frames, mind maps (root and branches), connectors between objects (with labels), links (with their page's title and icon), card stacks and cards, images (by URL or data), freehand pen strokes (points), and wireframe components (element: buttons, inputs, tabs, sliders, shapes...). Objects may name themselves with `ref` so connectors and parents later in the list can use them. Shapes are sized to their text (give \
+a width to keep one); a section made without a size around objects made in it fits them. Answers the ids, the refs, each object's box \
+(its real size; a connector's line and label) and a layout_report of what overlaps: fix it before you finish.",
           json!({"board_id": id, "objects": {"type": "array", "items": object_schema()}}), &["board_id", "objects"]),
-        t("update_objects", "Changes objects on a board: position, size, text, color, shape, a connector's ends, a link's address, an image's crop, which frame holds it, or any data key (patch).",
+        t("update_objects", "Changes objects on a board: position, size, text, color, shape, a connector's ends, a link's address, an image's crop, which frame holds it, or any data key (patch). Answers their boxes and the layout_report for them.",
           json!({"board_id": id, "objects": {"type": "array", "items": update_schema()}}), &["board_id", "objects"]),
-        t("get_board", "A board's objects with their position, size, text, style and what is particular to their type (shape, connector ends, mind map level, card title, link address, image crop, ...). Add details: true for each object's full data.",
+        t("get_board", "A board's objects with their position, size, text, style and what is particular to their type (shape, connector ends and box, mind map level, card title, link address, image crop, ...), the board's bounds, and its layout_report (objects on top of each other, labels on labels or objects, connectors through objects, text out of its shape, objects out of their section). Add details: true for each object's full data.",
           json!({"board_id": id, "details": {"type": "boolean"}}), &["board_id"]),
         t("get_object", "One object (or any item) with its full data, as the client stores it (keys have a colon).", json!({"item_id": id}), &["item_id"]),
         t("delete_objects", "Deletes objects from a board (a stack takes its cards, a mind map node its branches).",
@@ -348,6 +350,7 @@ async fn update_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
     let objs: Vec<Value> = arg(a, "objects")?;
     let mut ctx = context(st, user, b.clone()).await?;
     let mut writes = vec![];
+    let mut updated: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
     for o in &objs {
         let id: Uuid = arg(o, "id")?;
         let item = crate::mcp::lookup(st, b.workspace_id, user.user_id, id).await?;
@@ -462,15 +465,55 @@ async fn update_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
                 }
             }
         }
+        // A shape resized is drawn at that size from now on (its ideal size); one whose text
+        // changed grows to fit it, as the client grows it.
+        if kind == "shape" {
+            let shape = d[":shape-type"].as_str().unwrap_or(":rect").trim_start_matches(':').to_string();
+            if o["width"].is_number() || o["height"].is_number() {
+                d[":ideal-size"] = json!({ ":width": d[":rect"][":width"], ":height": d[":rect"][":height"] });
+            }
+            let ideal_h = d[":ideal-size"][":height"].as_f64().or(d[":rect"][":height"].as_f64()).unwrap_or(96.0);
+            let w = d[":rect"][":width"].as_f64().unwrap_or(192.0);
+            let font = crate::agent_text::font_size_of(d[":style"][":font-size"].as_str());
+            let (fw, fh) = crate::agent_text::fit_shape(&shape, &agent::text_of(&d[":content"]), font, Some(w), Some(ideal_h), (w, ideal_h));
+            d[":rect"][":width"] = json!(fw);
+            d[":rect"][":height"] = json!(fh);
+        }
+        if kind == "text" && (!o["blocks"].is_null() || o["text"].is_string()) && d[":autosize"].as_bool() == Some(true) {
+            let (w, h) = crate::agent_text::text_object_size(&agent::text_of(&d[":content"]), crate::agent_text::font_size_of(d[":style"][":font-size"].as_str()));
+            d[":rect"][":width"] = json!(w);
+            d[":rect"][":height"] = json!(h);
+        }
         // The client draws an object whose drawing is gone.
         if let Some(m) = d.as_object_mut() {
             m.remove(":gfx");
         }
+        updated.insert(id);
         writes.push(ItemWrite { restore: false, item_id: id, parent_id: item.parent_id, item_type: item.item_type, data: transit::encode(&d), title: item.title, deleted: false });
     }
     writes.append(&mut ctx.extra);
     items::write(&st.db, &st.hub, b.workspace_id, user.user_id, writes, None).await?;
-    Ok(json!({ "ok": true }))
+    // Where they are now, and what of them collides with what (the connectors at them routed
+    // again: until a client draws them, an estimate).
+    let all: Vec<(Uuid, Value)> = items::children(&st.db, board)
+        .await?
+        .into_iter()
+        .filter(|i| i.item_type == "object")
+        .map(|i| {
+            let mut d = transit::decode(&i.data);
+            let at = [":from-id", ":to-id"].iter().any(|k| d[*k].as_str().and_then(|s| Uuid::parse_str(s).ok()).is_some_and(|e| updated.contains(&e)));
+            if d[":object-type"].as_str() == Some(":connector") && (at || updated.contains(&i.item_id)) {
+                if let Some(m) = d.as_object_mut() {
+                    m.remove(":cont-path");
+                    m.remove(":text-rect");
+                }
+            }
+            (i.item_id, d)
+        })
+        .collect();
+    let geos = crate::agent_layout::geometry(&all);
+    let boxes: Vec<Value> = geos.iter().filter(|g| updated.contains(&g.id)).map(|g| json!({ "id": g.id, "box": box_of(g) })).collect();
+    Ok(json!({ "ok": true, "objects": boxes, "layout_report": crate::agent_layout::report(&geos, Some(&updated)) }))
 }
 
 /// A card's new title goes to its task item and the card's reference to it.

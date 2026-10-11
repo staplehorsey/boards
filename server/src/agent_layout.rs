@@ -27,6 +27,23 @@ use uuid::Uuid;
 
 use crate::agent_text as tx;
 
+/// How to lay a board out well, for the agent's instructions (MCP's and the
+/// in-app agent's): sizes, spacing, the layout tools, and the report.
+#[macro_export]
+macro_rules! layout_guide {
+    () => {
+        "Layout: coordinates are board pixels, y down. Stickies are 240x240; shapes start at 192x96 (diamonds 192x144) \
+and grow to fit their text: every answer gives each object's real box, so place the next things from those boxes, not from guesses. \
+Leave 48-80px between shapes and 24px between stickies; keep connector labels to a few words. For anything with connectors use \
+flowchart_create (Mermaid) or layout_objects mode graph: they lay shapes out in layers and route each connector around the shapes with \
+room for its label; don't hand-place connected shapes. Put stickies and cards in rows or a grid (layout_objects rows/grid, within a section \
+to fit the section around them). add_objects, update_objects and layout_objects answer a layout_report: when ok is false, fix what it \
+lists (layout_objects tidy, or move and resize) before you finish. get_board answers the board's bounds and report: put new things \
+beside the bounds, not on what is there."
+    };
+}
+pub const GUIDE: &str = layout_guide!();
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub x: f64,
