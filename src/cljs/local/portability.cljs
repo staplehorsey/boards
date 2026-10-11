@@ -114,12 +114,11 @@
     (.saveFile b #js {:defaultName file-name :data bytes})
     (js/Promise.resolve (download! file-name bytes))))
 
-(defn export-file
+(defn export-file-of
   "A promise of {:name :bytes}: the `.boards` file for `item-id` (or the whole
-  library when nil), once pending saves are written."
-  [item-id]
-  (let [db @flow/app-db
-        item (some->> item-id (items/get-item db))
+  library when nil) of the library in `db`."
+  [db item-id]
+  (let [item (some->> item-id (items/get-item db))
         title (if (contains? #{nil :section :workspace} (:item-type item)) "My boards" (model/item-label item))
         exported (export-items db item-id)]
     (-> (referenced-assets exported)
@@ -129,6 +128,12 @@
                                           :items exported
                                           :assets (vec assets)})
                      (.then (fn [bytes] {:name (boards-file/file-name title) :bytes bytes}))))))))
+
+(defn export-file
+  "A promise of {:name :bytes}: the `.boards` file for `item-id` (or the whole
+  library when nil), once pending saves are written."
+  [item-id]
+  (export-file-of @flow/app-db item-id))
 
 (defn- server-error
   "A promise rejected with the server's message for failed response `res`."

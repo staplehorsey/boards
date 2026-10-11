@@ -21,6 +21,7 @@
             [items.state :as items]
             [items.state.ops]
             [items.state.select]
+            [local.browser-boards :as browser-boards]
             [local.browser-db :as browser-db]
             [local.library :as library]
             [local.remote :as remote]
@@ -289,6 +290,16 @@
         [button/styled-button {:variant :primary :size :s
                                :on-click #(js/window.open (str server "/") "_blank" "noopener")}
          "Open the server"]]
+
+       ;; The browser library on a server's address (local.browser-boards): that server's account.
+       @browser-boards/home
+       [:<>
+        [:p {:style {:margin "8px 0"}}
+         (str (if (browser-boards/sign-up?) "Sign up or log in" "Log in") " to do this. The boards you made here come with you.")]
+        [:div {:style {:display :flex :justify-content :flex-end :gap "8px" :margin-top "12px"}}
+         (when (browser-boards/sign-up?)
+           [button/styled-button {:variant :secondary :size :s :on-click browser-boards/log-in!} "Sign up"])
+         [button/styled-button {:variant :primary :size :s :data-wc "prompt-log-in" :on-click browser-boards/log-in!} "Log in"]]]
 
        :else
        [:<>

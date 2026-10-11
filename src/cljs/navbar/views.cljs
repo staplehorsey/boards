@@ -27,6 +27,7 @@
             [navbar.state :as navbar]
             [notifications.state]
             [items.share.navbar]
+            [local.browser-boards :as browser-boards]
             [local.sync-views :as sync-views]
             [navbar.views.items :as items]
             [navbar.views.workspace :as workspace-views]
@@ -349,13 +350,18 @@
    ;; PUe (the favorites pinlist) needs :logged-in? (Ev): a server's users have it.
    (when-not (:guest workspace) [favorites-section])
    (when-not (:guest workspace) [section {:workspace workspace}])
+   ;; The local edition on a server's address, for someone without an account (local.browser-boards).
+   [browser-boards/local-card]
    (when (and (not (:guest workspace)) (:shared-section-id workspace)) [shared-section {:workspace workspace}])
    (when-not (:guest workspace) [teams-section {}])
    ;; A guest's tree is what is shared with them: the shared board or folder.
    (when (:guest workspace)
      [:div {:class (css :display :flex :flex-direction :column :gap "2px" :flex 1)}
       (when-let [root (flow/<sub :items.state/item (:shared-item-id workspace))]
-        [items/item-row {:item root :scrollbar-visible? false}])])
+        [items/item-row {:item root :scrollbar-visible? false}])
+      ;; Without an account: boards of their own, in this browser (local.browser-boards).
+      (when (:visitor? (flow/<sub :account.state.user/user))
+        [browser-boards/guest-card workspace])])
    [:div {:class (css :display :flex :flex-direction :column :gap "2px")}
     ;; FSe: the "Templates & color themes" library folder, once a custom theme has made it.
     ;; Saved templates are also an ordinary Templates folder (template.state) in the tree.

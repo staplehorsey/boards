@@ -16,6 +16,7 @@
             [app.version.state]
             [items.realtime.state :as realtime]
             [local.desktop :as desktop]
+            [local.browser-boards :as browser-boards]
             [local.library :as library]
             [local.portability :as portability]
             [local.service-worker :as service-worker]
@@ -72,6 +73,7 @@
   (desktop/install!)
   (tour/install!)
   (sync-views/install!)
+  (browser-boards/after-local-start! saved)
   (probe/mark-ready!))
 
 (defn- boot-local []
@@ -107,6 +109,7 @@
   (render!)
   (desktop-links/install!)
   (tour/install!)
+  (when-not (:visitor? (:user @flow/app-db)) (browser-boards/offer-bring-in!))
   (probe/mark-ready!))
 
 (defn- boot-server []
@@ -116,7 +119,11 @@
   (when (= :client-too-old (version/compatibility @api/server-config))
     (flow/dispatch :app.version.state/set-client-too-old (:version @api/server-config)))
   (-> (server/load!)
-      (.then start-server!)
+      (.then (fn [loaded]
+               (if (server/browser-library? loaded)
+                 ;; Someone without an account here, with boards of their own in this browser.
+                 (do (browser-boards/start-here! @api/server-config) (boot-local))
+                 (start-server! loaded))))
       (.catch (fn [error]
                 (when-not (= 401 (:status error))
                   (set! (.-textContent (js/document.getElementById "root"))

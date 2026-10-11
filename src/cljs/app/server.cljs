@@ -16,6 +16,7 @@
             [items.state :as items]
             [items.state.select]
             [items.url]
+            [local.browser-boards :as browser]
             [local.library :as library]
             [notifications.state]
             [uni.flow :as flow]))
@@ -195,7 +196,8 @@
                                      (js/history.replaceState nil "" (str js/location.pathname "?" params js/location.hash)))
                                    (api/call! "account.get-user" {})))
                           (.catch (fn [_] (login!))))
-                      (login!))
+                      ;; Someone who made boards in this browser without an account has them back.
+                      (if (or (browser/requested?) (browser/chosen?)) ::browser (login!)))
                     (throw e)))))))
 
 (defn load!
@@ -208,8 +210,10 @@
   (:item-error)."
   []
   (-> (get-user)
-      (.then ensure-workspace)
+      (.then (fn [user] (if (= ::browser user) user (ensure-workspace user))))
       (.then (fn [user]
+               (if (= ::browser user)
+                 user
                (let [user (client-user user)
                      asked (url-item-id)
                      path-item (when-not asked (url-path-item-id))
@@ -252,6 +256,11 @@
                                                    404 (open-own nil {:item-id item-id :error :not-found})
                                                    (open-own asked nil))))))]
                  (cond
+                   ;; A visitor asks for the boards they keep in this browser (local.browser-boards),
+                   ;; or has them and opens the app's own address.
+                   (and (:visitor? user) (or (browser/requested?) (and (browser/chosen?) (nil? asked) (nil? path-item))))
+                   ::browser
+
                    item-id (open-shared item-id)
                    ;; A board's own URL: of the user's workspace, or one anyone may open
                    ;; (its public access, once its password if it has one is known).
@@ -262,7 +271,12 @@
                             (if (= 423 (:status e))
                               (open-own nil {:item-id path-item :error :password-required :details {:item-id path-item}})
                               (open-own nil nil))))
-                   :else (open-own asked nil)))))))
+                   :else (open-own asked nil))))))))
+
+(defn browser-library?
+  "Whether `loaded` (what load! resolved with) says to open the boards kept in this browser."
+  [loaded]
+  (= ::browser loaded))
 
 (defn watch-client-state!
   "Keeps the selected board in this browser."

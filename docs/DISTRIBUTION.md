@@ -305,6 +305,26 @@ TODO:
 - [ ] Once signed in, those entry points act on the *server copy* of a
   synced board (share it, open its comments) instead of prompting.
 
+### Boards in this browser, before an account (`src/cljs/local/browser_boards.cljs`)
+
+Someone who opens a share link without an account can make boards of their own:
+
+- The share link's sidebar has **Your own boards**: **New board**, and once there are some,
+  **Your boards (N)**, with Sign up (when the server's sign-in has one: Zitadel; the built-in
+  sign-in makes accounts from invitations) and Log in.
+- They open the **browser library**: the local edition (its IndexedDB library), on the server's
+  own address. `app.server/load!` answers it for a visitor, or someone not signed in, who asked
+  for it (`?browser`) or chose it before and opens the app's address; `app.main` then boots the
+  local edition. Its sidebar links back to the share links opened (localStorage), and offers to
+  sign up or log in; so do the prompts of what needs an account (local.sync-views).
+- **Logging in** comes back with `?bring=1`: the app offers to bring the boards along. The
+  library goes to the server as one `.boards` file (`workspace.import`, as Import… does) into My
+  boards of the person's own workspace, and the browser's library is emptied (its last snapshot
+  kept aside in IndexedDB as `state/moved-<time>`). "Not now" asks again only when the boards change.
+
+`tests/server/browser-boards.mjs` goes through it: a visitor makes a board, reloads, goes back to
+the share, logs in and brings it along.
+
 ### Version handshake
 
 - One version for every target: the root `package.json`. The client gets it
