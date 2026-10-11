@@ -48,6 +48,17 @@
 
 (defn- token-with-alpha [token alpha] (str token "/" alpha))
 
+(defn- token?
+  "Whether `c` is a theme token string (\"text/white\"), which the renderer's color map
+  resolves, rather than a CSS color."
+  [c]
+  (and (string? c) (some? (re-find #"^[a-z][a-z0-9-]*/" c))))
+
+(defn- color-with-opacity
+  "A color mapped from a plain fill or stroke (a token, when the mapping gives one) at `opacity`."
+  [c opacity]
+  (if (token? c) (token-with-alpha c opacity) (with-opacity c opacity)))
+
 (defn fill-style
   "The fill for attrs: a mapped :data-fill token, else :fill (default black)."
   [{:keys [fill fill-opacity color-mapping data-fill] :or {fill "#000000"}}]
@@ -57,7 +68,7 @@
         (if opacity (with-opacity mapped opacity) mapped)
         (if opacity (token-with-alpha data-fill opacity) data-fill))
       (let [c (map-color fill color-mapping)]
-        (if (and fill-opacity (< opacity 1)) (with-opacity c opacity) c)))))
+        (if (and fill-opacity (< opacity 1)) (color-with-opacity c opacity) c)))))
 
 (defn- defined-fill
   "A gradient defined earlier (by \"url(#id)\") or the plain fill."
@@ -80,7 +91,7 @@
                     (if opacity (with-opacity mapped opacity) mapped)
                     (if opacity (token-with-alpha data-stroke opacity) data-stroke))
       stroke (let [c (map-color stroke color-mapping)]
-               (if (and stroke-opacity (< opacity 1)) (with-opacity c opacity) c)))))
+               (if (and stroke-opacity (< opacity 1)) (color-with-opacity c opacity) c)))))
 
 (defn set-stroke! [^js ctx {:keys [stroke stroke-width stroke-dashoffset stroke-dasharray stroke-linecap stroke-linejoin] :as attrs}]
   (when (paints? stroke)
