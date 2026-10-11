@@ -38,7 +38,7 @@ fn object_schema() -> Value {
             "pos": {"type": "number", "description": "wireframe slider, progress-bar, stars: how far, 0 to 1"},
             "ref": {"type": "string", "description": "a name later objects of this call (connectors, parents) can use for this one"},
             "x": {"type": "number"}, "y": {"type": "number"},
-            "width": {"type": "number"}, "height": {"type": "number"},
+            "width": {"type": "number", "description": "default: the type's (sticky 240, shape 192 widened for long text), grown to fit the text"}, "height": {"type": "number"},
             "text": {"type": "string", "description": "text; newlines start paragraphs. A stack's or card's title; a mind map's root text"},
             "blocks": {"type": "array", "description": "rich text instead of text: strings, or {tag: p|ul|ol|checklist, text | runs: [string | {text, bold, italic, underline, strike, code, highlight, href}], checked}"},
             "color": {"type": "string", "description": "yellow, blue, green, orange, purple, red, white, silver, light-gray, default, ... (a card color for a stack's cards)"},
@@ -100,11 +100,13 @@ pub fn tools() -> Vec<Value> {
         json!({ "name": name, "description": desc, "inputSchema": { "type": "object", "properties": props, "required": req } })
     };
     vec![
-        t("add_objects", "Adds objects to a board: stickies, shapes, text (with lists, checklists and marks), sections and frames, mind maps (root and branches), connectors between objects (with labels), links (with their page's title and icon), card stacks and cards, images (by URL or data), freehand pen strokes (points), and wireframe components (element: buttons, inputs, tabs, sliders, shapes...). Objects may name themselves with `ref` so connectors and parents later in the list can use them. Answers the ids and the refs.",
+        t("add_objects", "Adds objects to a board: stickies, shapes, text (with lists, checklists and marks), sections and frames, mind maps (root and branches), connectors between objects (with labels), links (with their page's title and icon), card stacks and cards, images (by URL or data), freehand pen strokes (points), and wireframe components (element: buttons, inputs, tabs, sliders, shapes...). Objects may name themselves with `ref` so connectors and parents later in the list can use them. Shapes are sized to their text (give \
+a width to keep one); a section made without a size around objects made in it fits them. Answers the ids, the refs, each object's box \
+(its real size; a connector's line and label) and a layout_report of what overlaps: fix it before you finish.",
           json!({"board_id": id, "objects": {"type": "array", "items": object_schema()}}), &["board_id", "objects"]),
-        t("update_objects", "Changes objects on a board: position, size, text, color, shape, a connector's ends, a link's address, an image's crop, which frame holds it, or any data key (patch).",
+        t("update_objects", "Changes objects on a board: position, size, text, color, shape, a connector's ends, a link's address, an image's crop, which frame holds it, or any data key (patch). Answers their boxes and the layout_report for them.",
           json!({"board_id": id, "objects": {"type": "array", "items": update_schema()}}), &["board_id", "objects"]),
-        t("get_board", "A board's objects with their position, size, text, style and what is particular to their type (shape, connector ends, mind map level, card title, link address, image crop, ...). Add details: true for each object's full data.",
+        t("get_board", "A board's objects with their position, size, text, style and what is particular to their type (shape, connector ends and box, mind map level, card title, link address, image crop, ...), the board's bounds and regions (sections, diagrams, mind maps, loose objects, each with its box), and its layout_report (objects on top of each other, labels on labels or objects, connectors through objects, text out of its shape, objects out of their section). Add details: true for each object's full data.",
           json!({"board_id": id, "details": {"type": "boolean"}}), &["board_id"]),
         t("get_object", "One object (or any item) with its full data, as the client stores it (keys have a colon).", json!({"item_id": id}), &["item_id"]),
         t("delete_objects", "Deletes objects from a board (a stack takes its cards, a mind map node its branches).",
@@ -225,10 +227,10 @@ async fn add_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<
     if objs.iter().any(|o| matches!(o["type"].as_str(), Some("card") | Some("stack"))) {
         ensure_container(st, &mut ctx).await?;
     }
-    let mut writes: Vec<ItemWrite> = vec![];
+    let mut made_all: Vec<(usize, Made)> = vec![];
     let mut made_ids = vec![];
     let mut refs = serde_json::Map::new();
-    for o in &objs {
+    for (oi, o) in objs.iter().enumerate() {
         let made: Vec<Made> = agent::build(o, &mut ctx, st, user).await?;
         for (i, m) in made.iter().enumerate() {
             ctx.placed.insert(m.id, placed_of(&m.data));
@@ -238,9 +240,45 @@ async fn add_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<
                     refs.insert(name.to_string(), json!(m.id));
                 }
             }
-            writes.push(ItemWrite { restore: false, item_id: m.id, parent_id: Some(board), item_type: "object".into(), data: transit::encode(&m.data), title: String::new(), deleted: false });
         }
-        made_ids.push(json!({ "id": made.first().map(|m| m.id), "type": o["type"], "ids": made.iter().map(|m| m.id).collect::<Vec<_>>() }));
+        made_ids.push((oi, made.iter().map(|m| m.id).collect::<Vec<_>>()));
+        made_all.extend(made.into_iter().map(|m| (oi, m)));
+    }
+    fit_sections(&objs, &mut made_all);
+    let mut writes: Vec<ItemWrite> = made_all
+        .iter()
+        .map(|(_, m)| ItemWrite { restore: false, item_id: m.id, parent_id: Some(board), item_type: "object".into(), data: transit::encode(&m.data), title: String::new(), deleted: false })
+        .collect();
+    // Branches added to a mind map on the board: the map laid out again with them, as the client will.
+    if made_all.iter().any(|(oi, _)| objs[*oi]["type"].as_str() == Some("mindmap_node")) {
+        let children = items::children(&st.db, board).await?;
+        let mut order: Vec<Uuid> = children.iter().filter(|i| i.item_type == "object").map(|i| i.item_id).collect();
+        let mut data: HashMap<Uuid, Value> = children.iter().filter(|i| i.item_type == "object").map(|i| (i.item_id, transit::decode(&i.data))).collect();
+        for (_, m) in &made_all {
+            order.push(m.id);
+            data.insert(m.id, m.data.clone());
+        }
+        let roots: std::collections::HashSet<Uuid> = made_all
+            .iter()
+            .filter(|(oi, _)| objs[*oi]["type"].as_str() == Some("mindmap_node"))
+            .map(|(_, m)| crate::agent_arrange::mindmap_root(&data, m.id))
+            .collect();
+        for root in roots {
+            for id in crate::agent_arrange::relayout_mindmap(&mut data, &order, root) {
+                let mut d = data[&id].clone();
+                if let Some(m) = d.as_object_mut() {
+                    m.remove(":gfx");
+                    m.remove(":rgfx");
+                }
+                match writes.iter_mut().find(|w| w.item_id == id) {
+                    Some(w) => w.data = transit::encode(&d),
+                    None => {
+                        let item = children.iter().find(|i| i.item_id == id).unwrap();
+                        writes.push(ItemWrite { restore: false, item_id: id, parent_id: item.parent_id, item_type: item.item_type.clone(), data: transit::encode(&d), title: item.title.clone(), deleted: false });
+                    }
+                }
+            }
+        }
     }
     let mut all: Vec<ItemWrite> = vec![];
     if let Some(nd) = ctx.board_data_changed.take() {
@@ -250,7 +288,79 @@ async fn add_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<
     all.extend(writes);
     billing::check_object_limit(st, b.workspace_id, &all).await?;
     items::write(&st.db, &st.hub, b.workspace_id, user.user_id, all, None).await?;
-    Ok(json!({ "objects": made_ids, "ids": made_ids.iter().filter_map(|m| m["id"].as_str().map(|s| json!(s))).collect::<Vec<_>>(), "refs": refs }))
+    // What was made, where it is (sized to its text), and what of it collides with what.
+    let existing: Vec<(Uuid, Value)> = items::children(&st.db, board).await?.into_iter().filter(|i| i.item_type == "object").map(|i| (i.item_id, transit::decode(&i.data))).collect();
+    let geos = crate::agent_layout::geometry(&existing);
+    let boxes: HashMap<Uuid, Value> = geos.iter().map(|g| (g.id, box_of(g))).collect();
+    let focus: std::collections::HashSet<Uuid> = made_all.iter().map(|(_, m)| m.id).collect();
+    let objects: Vec<Value> = made_ids
+        .iter()
+        .map(|(oi, ids)| {
+            let mut v = json!({ "id": ids.first(), "type": objs[*oi]["type"], "ids": ids });
+            if let Some(r) = objs[*oi]["ref"].as_str() {
+                v["ref"] = json!(r);
+            }
+            if let Some(bx) = ids.first().and_then(|i| boxes.get(i)) {
+                v["box"] = bx.clone();
+            }
+            if ids.len() > 1 {
+                v["parts"] = json!(ids[1..].iter().filter_map(|i| boxes.get(i).map(|bx| json!({ "id": i, "box": bx }))).collect::<Vec<_>>());
+            }
+            v
+        })
+        .collect();
+    Ok(json!({ "objects": objects, "ids": made_ids.iter().filter_map(|(_, ids)| ids.first().map(|i| json!(i))).collect::<Vec<_>>(), "refs": refs,
+               "layout_report": crate::agent_layout::report(&geos, Some(&focus)), "board_bounds": crate::agent_layout::bounds(&geos) }))
+}
+
+/// An object's box as tools answer it: its rect, a connector's label and the
+/// bounds of its line.
+pub fn box_of(g: &crate::agent_layout::Geo) -> Value {
+    match g.rect {
+        Some(r) => r.json(),
+        None if g.path.len() >= 2 => {
+            let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+            for (x, y) in &g.path {
+                x0 = x0.min(*x);
+                y0 = y0.min(*y);
+                x1 = x1.max(*x);
+                y1 = y1.max(*y);
+            }
+            let mut v = crate::agent_layout::Rect::new(x0, y0, x1 - x0, y1 - y0).json();
+            if let Some(l) = g.label {
+                v["label"] = l.json();
+            }
+            v
+        }
+        None => Value::Null,
+    }
+}
+
+/// A section made without a size, around objects made in it in the same call,
+/// is fitted to them: 40 of room around them (and as wide as its title).
+fn fit_sections(objs: &[Value], made: &mut [(usize, Made)]) {
+    let sections: Vec<(usize, Uuid)> = made
+        .iter()
+        .enumerate()
+        .filter(|(_, (oi, m))| m.data[":section"].as_bool() == Some(true) && objs[*oi]["width"].is_null() && objs[*oi]["height"].is_null())
+        .map(|(i, (_, m))| (i, m.id))
+        .collect();
+    for (i, id) in sections {
+        let me = id.to_string();
+        let mut bbox: Option<crate::agent_layout::Rect> = None;
+        for (_, m) in made.iter() {
+            if m.data[":parent-object-id"].as_str() == Some(me.as_str()) {
+                if let Some(r) = crate::agent_layout::rect_of(&m.data) {
+                    bbox = Some(bbox.map_or(r, |b| b.union(&r)));
+                }
+            }
+        }
+        let Some(bb) = bbox else { continue };
+        let d = &mut made[i].1.data;
+        let title = d[":text"].as_str().map(crate::agent_text::title_width).unwrap_or(0.0);
+        let pad = 40.0;
+        d[":rect"] = json!({ ":x": bb.x - pad, ":y": bb.y - pad, ":width": (bb.w + 2.0 * pad).max(title + 16.0), ":height": bb.h + 2.0 * pad });
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -271,6 +381,7 @@ async fn update_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
     let objs: Vec<Value> = arg(a, "objects")?;
     let mut ctx = context(st, user, b.clone()).await?;
     let mut writes = vec![];
+    let mut updated: std::collections::HashSet<Uuid> = std::collections::HashSet::new();
     for o in &objs {
         let id: Uuid = arg(o, "id")?;
         let item = crate::mcp::lookup(st, b.workspace_id, user.user_id, id).await?;
@@ -385,15 +496,80 @@ async fn update_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
                 }
             }
         }
+        // A shape resized is drawn at that size from now on (its ideal size); one whose text
+        // changed grows to fit it, as the client grows it.
+        if kind == "shape" {
+            let shape = d[":shape-type"].as_str().unwrap_or(":rect").trim_start_matches(':').to_string();
+            if o["width"].is_number() || o["height"].is_number() {
+                d[":ideal-size"] = json!({ ":width": d[":rect"][":width"], ":height": d[":rect"][":height"] });
+            }
+            let ideal_h = d[":ideal-size"][":height"].as_f64().or(d[":rect"][":height"].as_f64()).unwrap_or(96.0);
+            let w = d[":rect"][":width"].as_f64().unwrap_or(192.0);
+            let font = crate::agent_text::font_size_of(d[":style"][":font-size"].as_str());
+            let (fw, fh) = crate::agent_text::fit_shape(&shape, &agent::text_of(&d[":content"]), font, Some(w), Some(ideal_h), (w, ideal_h));
+            d[":rect"][":width"] = json!(fw);
+            d[":rect"][":height"] = json!(fh);
+        }
+        if kind == "text" && (!o["blocks"].is_null() || o["text"].is_string()) && d[":autosize"].as_bool() == Some(true) {
+            let (w, h) = crate::agent_text::text_object_size(&agent::text_of(&d[":content"]), crate::agent_text::font_size_of(d[":style"][":font-size"].as_str()));
+            d[":rect"][":width"] = json!(w);
+            d[":rect"][":height"] = json!(h);
+        }
         // The client draws an object whose drawing is gone.
         if let Some(m) = d.as_object_mut() {
             m.remove(":gfx");
         }
+        updated.insert(id);
         writes.push(ItemWrite { restore: false, item_id: id, parent_id: item.parent_id, item_type: item.item_type, data: transit::encode(&d), title: item.title, deleted: false });
+    }
+    // A mind map node moved or retitled: its map laid out again from its root, as the client
+    // will (the nodes following the root).
+    let maps: Vec<Uuid> = writes.iter().filter(|w| transit::decode(&w.data)[":object-type"].as_str() == Some(":mindmap")).map(|w| w.item_id).collect();
+    if !maps.is_empty() {
+        let children = items::children(&st.db, board).await?;
+        let order: Vec<Uuid> = children.iter().filter(|i| i.item_type == "object").map(|i| i.item_id).collect();
+        let mut data: HashMap<Uuid, Value> = children.iter().filter(|i| i.item_type == "object").map(|i| (i.item_id, transit::decode(&i.data))).collect();
+        for w in &writes {
+            data.insert(w.item_id, transit::decode(&w.data));
+        }
+        let roots: std::collections::HashSet<Uuid> = maps.iter().map(|m| crate::agent_arrange::mindmap_root(&data, *m)).collect();
+        for root in roots {
+            for id in crate::agent_arrange::relayout_mindmap(&mut data, &order, root) {
+                let item = children.iter().find(|i| i.item_id == id).unwrap();
+                let mut d = data[&id].clone();
+                if let Some(m) = d.as_object_mut() {
+                    m.remove(":gfx");
+                    m.remove(":rgfx");
+                }
+                writes.retain(|w| w.item_id != id);
+                writes.push(ItemWrite { restore: false, item_id: id, parent_id: item.parent_id, item_type: item.item_type.clone(), data: transit::encode(&d), title: item.title.clone(), deleted: false });
+                updated.insert(id);
+            }
+        }
     }
     writes.append(&mut ctx.extra);
     items::write(&st.db, &st.hub, b.workspace_id, user.user_id, writes, None).await?;
-    Ok(json!({ "ok": true }))
+    // Where they are now, and what of them collides with what (the connectors at them routed
+    // again: until a client draws them, an estimate).
+    let all: Vec<(Uuid, Value)> = items::children(&st.db, board)
+        .await?
+        .into_iter()
+        .filter(|i| i.item_type == "object")
+        .map(|i| {
+            let mut d = transit::decode(&i.data);
+            let at = [":from-id", ":to-id"].iter().any(|k| d[*k].as_str().and_then(|s| Uuid::parse_str(s).ok()).is_some_and(|e| updated.contains(&e)));
+            if d[":object-type"].as_str() == Some(":connector") && (at || updated.contains(&i.item_id)) {
+                if let Some(m) = d.as_object_mut() {
+                    m.remove(":cont-path");
+                    m.remove(":text-rect");
+                }
+            }
+            (i.item_id, d)
+        })
+        .collect();
+    let geos = crate::agent_layout::geometry(&all);
+    let boxes: Vec<Value> = geos.iter().filter(|g| updated.contains(&g.id)).map(|g| json!({ "id": g.id, "box": box_of(g) })).collect();
+    Ok(json!({ "ok": true, "objects": boxes, "layout_report": crate::agent_layout::report(&geos, Some(&updated)) }))
 }
 
 /// A card's new title goes to its task item and the card's reference to it.
@@ -577,7 +753,22 @@ async fn get_board(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Va
     let details = opt_arg::<bool>(a, "details")?.unwrap_or(false);
     let mut objects: Vec<Item> = items::children(&st.db, board).await?.into_iter().filter(|i| i.item_type == "object").collect();
     objects.sort_by_key(|i| order_of(&transit::decode(&i.data)));
-    Ok(json!({ "id": board, "title": item.title, "objects": objects.iter().map(|i| summarize(i, details)).collect::<Vec<_>>() }))
+    let decoded: Vec<(Uuid, Value)> = objects.iter().map(|i| (i.item_id, transit::decode(&i.data))).collect();
+    let geos = crate::agent_layout::geometry(&decoded);
+    let by_id: HashMap<Uuid, &crate::agent_layout::Geo> = geos.iter().map(|g| (g.id, g)).collect();
+    let list: Vec<Value> = objects
+        .iter()
+        .map(|i| {
+            let mut o = summarize(i, details);
+            // A connector's line and label, where they are drawn (or will be).
+            if let Some(g) = by_id.get(&i.item_id).filter(|g| g.kind == "connector") {
+                o["box"] = box_of(g);
+            }
+            o
+        })
+        .collect();
+    Ok(json!({ "id": board, "title": item.title, "objects": list, "bounds": crate::agent_layout::bounds(&geos),
+               "regions": crate::agent_layout::regions(&geos), "layout_report": crate::agent_layout::report(&geos, None) }))
 }
 
 async fn get_object(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<Value> {
