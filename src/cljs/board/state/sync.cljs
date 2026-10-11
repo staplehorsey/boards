@@ -82,7 +82,8 @@
   ;; from what the server sent.)
   (-> (did-sync-board-items db board-id
                             (filter #(= :object (:item-type %)) (vals (get-in db [:items board-id :woc :items]))))
-      (dissoc :sync/write-back)))
+      ;; (What booting lays out is written as any local change.)
+      (dissoc :sync/write-back :sync/relaid)))
 
 ;; ---------------------------------------------------------------------------
 ;; Objects from the server
@@ -120,8 +121,9 @@
   3. the connectors routed against the objects as they are now: those that
      came, and the drawn ones attached to an object that moved or grew here;
      twice, the second time cutting their lines around each other's labels.
-  What the pass changed is marked to be written back (:sync/write-back), so
-  the server, and what an agent reads back, has the geometry drawn here."
+  What the pass changed is marked to be written back (:sync/relaid), so the
+  server, and what an agent reads back, has the geometry drawn here (by one
+  of the clients that have the board open: items.realtime.state)."
   [db board-id]
   (let [objects (vals (get-in db [:items board-id :woc :items]))
         pending (remove #(or (:deleted %) (rendered? %) (not= :object (:item-type %))) objects)]
@@ -148,7 +150,7 @@
             ;; Rendered here from the server's version: the drawn ones that weren't
             ;; in the batch go into the render copy here (the rest go in with it).
             db (reduce (fn [db {:keys [item-id]}] (transient/upsert db (object-at db item-id))) db attached)]
-        (update db :sync/write-back (fnil into #{})
+        (update db :sync/relaid (fnil into #{})
                 (concat pending-ids (map :item-id attached) moved))))))
 
 (defn tables-of

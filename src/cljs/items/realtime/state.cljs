@@ -336,7 +336,13 @@
           base (get-in @state [:base item-id])]
       (when (and local base (contains? wire/diffable-types (:item-type remote))
                  (not (:deleted remote)) (not (:deleted local)))
-        (assoc remote :data (diff/merge-remote (:data base) (:data local) (:data remote)))))
+        (let [merged (diff/merge-remote (:data base) (:data local) (:data remote))]
+          ;; An object that comes without its drawing (the server changed it: an agent moved
+          ;; or retyped it) is drawn again here: a drawing of ours, made from the version
+          ;; before, isn't kept over it.
+          (assoc remote :data (if (and (= :object (:item-type remote)) (nil? (:gfx (:data remote))) (nil? (:rgfx (:data remote))))
+                                (dissoc merged :gfx :rgfx)
+                                merged)))))
     remote))
 
 (defn- keep-selection
@@ -423,6 +429,16 @@
                   db))
               db (items/all-items db)))))
 
+(defn- lays-out?
+  "Whether this client writes back what it laid out of board `board-id` (objects
+  that came without a drawing): the one of the connections on the board (this
+  one and those whose presence is heard there) that sorts first does, so the
+  others, which lay them out the same, don't write them again."
+  [db board-id]
+  (let [me (some-> (:connection @state) str)
+        others (map str (keys (get-in db [::mp/mp board-id])))]
+    (or (nil? me) (every? #(neg? (compare me %)) (remove #{me} others)))))
+
 (defn apply-remote-items
   "Merges items changed elsewhere (wire objects) into the store. `mode` :merged is what the server
   merged into our own write (not stale), :deleted what it kept deleted under our own write (the
@@ -464,12 +480,16 @@
     (set-base! (filter (fn [r] (some #(= (:item-id r) (:item-id %)) items)) remotes))
     ;; Those an order-key collision moved (board.state.sync, items.state.tree): their new
     ;; key is written back, as the original does; so are the objects that came without a
-    ;; drawing and were laid out here (board.state.sync/render-unrendered). Not by a
-    ;; client that may not write them: its own version would stay pending.
-    (when-let [moved (and (= :readwrite (:access @state)) (seq (keep #(items/get-item db %) (:sync/write-back db))))]
+    ;; drawing and were laid out here (board.state.sync/render-unrendered), by one of the
+    ;; clients that have their board open (`lays-out?`). Not by a client that may not
+    ;; write them: its own version would stay pending.
+    (when-let [moved (and (= :readwrite (:access @state))
+                          (seq (keep #(items/get-item db %)
+                                     (concat (:sync/write-back db)
+                                             (filter #(lays-out? db (:parent-id (items/get-item db %))) (:sync/relaid db))))))]
       (queue! moved))
     (when (remote-moves/busy? db) (smooth/kick!))
-    (-> (dissoc db :sync/write-back)
+    (-> (dissoc db :sync/write-back :sync/relaid)
         ;; The object whose text is being edited here was deleted by someone: the edit ends with it.
         (end-edit-of-deleted)
         ;; What came in takes the access of the members' settings over it.

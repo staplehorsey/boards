@@ -103,6 +103,58 @@ await run('agent layout', async browser => {
       {message: 'written back by the open client'});
   });
 
+  await step('an agent laying out what it just made, while this client writes its drawing back: the layout wins, drawn', async () => {
+    const board = (await mcp('create_board', {workspace_id: workspace, title: 'Race'})).id;
+    await mcp('add_objects', {board_id: board, objects: [{type: 'sticky', text: 'here first', x: -600, y: 0}]});
+    await open(board);
+    // Made and laid out at once: this client's write-back of the first drawing meets the layout.
+    const made = await mcp('add_objects', {board_id: board, objects: [
+      {type: 'shape', ref: 'a', text: 'One', x: 0, y: 0}, {type: 'shape', ref: 'b', text: 'Two', x: 0, y: 0},
+      {type: 'shape', ref: 'c', text: 'Three', x: 0, y: 0},
+      {type: 'connector', from: 'a', to: 'b', text: 'first'}, {type: 'connector', from: 'a', to: 'c', text: 'second'}]});
+    const laid = await mcp('layout_objects', {board_id: board, mode: 'graph', ids: ['a', 'b', 'c'].map(r => made.refs[r])});
+    assert.equal(laid.layout_report.ok, true, JSON.stringify(laid.layout_report));
+    const want = Object.fromEntries(laid.objects.map(o => [o.id, o.box]));
+    await waitFor(async () => {
+      const g = await geometry();
+      return ['a', 'b', 'c'].every(r => {
+        const o = g.find(x => x.id === made.refs[r]);
+        return o?.rendered && Math.abs(o.rect.x - want[o.id].x) < 1 && Math.abs(o.rect.y - want[o.id].y) < 1;
+      });
+    }, {message: 'drawn where laid out'});
+    await settled(page);
+    assert.deepEqual(await unsettled(), []);
+    const drawn = await geometry();
+    assert.equal(score(drawn).counts.overlaps, 0);
+    assert.equal(score(drawn).counts.edgeThroughNodes, 0);
+    await waitFor(async () => storedMismatch((await mcp('get_board', {board_id: board})).objects, drawn).length === 0,
+      {message: 'the server has it as drawn'});
+  });
+
+  await step('two people with the board open while the agent writes: both draw it alike, and it is kept so', async () => {
+    const board = (await mcp('create_board', {workspace_id: workspace, title: 'Two'})).id;
+    await mcp('add_objects', {board_id: board, objects: [{type: 'sticky', text: 'here first', x: -400, y: 0}]});
+    await open(board);
+    const other = await browser.newPage({viewport: {width: 1300, height: 860}});
+    // The same person in a second window (another connection on the board).
+    await other.context().addCookies(await page.context().cookies());
+    await other.goto(`${BASE}/?item=${board}`);
+    await other.waitForFunction(() => window.__boards?.connected(), null, {timeout: 20000});
+    await settled(other);
+    await mcp('flowchart_create', {board_id: board, x: 0, y: 0, mermaid: 'graph TD\n  A[Start here] -->|go| B{Is it a long question to ask?}\n  B -->|yes| C[Done]\n  B -->|no| A'});
+    const count = p => p.evaluate(() => window.__boards.geometry().length);
+    await waitFor(async () => (await count(page)) === 7 && (await count(other)) === 7, {message: 'both drawn'});
+    await settled(page);
+    await settled(other);
+    const strip = g => JSON.stringify(g.map(({rendered, ...o}) => o).sort((a, b) => a.id.localeCompare(b.id)));
+    assert.equal(strip(await other.evaluate(() => window.__boards.geometry())), strip(await geometry()), 'drawn alike');
+    assert.deepEqual(await other.evaluate(() => window.__boards.unsettled()), []);
+    const drawn = await geometry();
+    await waitFor(async () => storedMismatch((await mcp('get_board', {board_id: board})).objects, drawn).length === 0,
+      {message: 'written back'});
+    await other.close();
+  });
+
   await step('the layout tools leave nothing on anything, and say so', async () => {
     const board = (await mcp('create_board', {workspace_id: workspace, title: 'Laid out'})).id;
     const made = await mcp('flowchart_create', {board_id: board, x: 0, y: 0, mermaid: [

@@ -153,6 +153,29 @@ pub fn set_top(text: &str, key: &str, raw: Value) -> Option<String> {
     serde_json::to_string(&v).ok()
 }
 
+/// Transit text `text` (a map) without its top-level keys `keys` (decoded, as
+/// `":gfx"`), its cache references written out (`uncache`) so the rest still
+/// reads the same. None when `text` isn't a map.
+pub fn remove_top(text: &str, keys: &[&str]) -> Option<String> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let mut v = uncache(&v);
+    let entries = match &mut v {
+        Value::Array(a) if a.first().and_then(Value::as_str) == Some("^ ") => a,
+        _ => return None,
+    };
+    let mut kept = vec![Value::String("^ ".into())];
+    let mut i = 1;
+    while i + 1 < entries.len() {
+        let k = Reader::default().read(&entries[i], true);
+        if !k.as_str().is_some_and(|k| keys.contains(&k)) {
+            kept.push(entries[i].take());
+            kept.push(entries[i + 1].take());
+        }
+        i += 2;
+    }
+    serde_json::to_string(&Value::Array(kept)).ok()
+}
+
 fn is_uuid(s: &str) -> bool {
     s.len() == 36 && uuid::Uuid::parse_str(s).is_ok()
 }
@@ -336,6 +359,18 @@ pub fn map_strings(v: &mut Value, f: &mut impl FnMut(&str) -> Option<String>) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod remove_top_tests {
+    use super::*;
+
+    #[test]
+    fn keys_go_and_the_rest_reads_the_same() {
+        let text = encode(&serde_json::json!({ ":rect": { ":x": 1 }, ":gfx": [":g", { ":x": 1 }], ":style": { ":x": 2 } }));
+        let out = remove_top(&text, &[":gfx"]).unwrap();
+        assert_eq!(decode(&out), serde_json::json!({ ":rect": { ":x": 1 }, ":style": { ":x": 2 } }));
     }
 }
 
