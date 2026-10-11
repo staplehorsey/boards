@@ -263,8 +263,11 @@
                             [db known] wanted)
          busy (into local (mapcat (comp :all-ids :m val)) known)
          ;; Easing into place, unless the objects move again (here or by someone).
+         ;; (One begun with the items starts with the first frame drawn after them,
+         ;; which may come late on a busy client: it is not skipped.)
          [db settles] (reduce-kv (fn [[db settles] k {:keys [m from t0]}]
-                                   (let [f (ease (/ (- at t0) settle-ms))]
+                                   (let [t0 (or t0 at)
+                                         f (ease (/ (- at t0) settle-ms))]
                                      (cond
                                        (some busy (:all-ids m)) [db (dissoc settles k)]
                                        (>= f 1) [(restore db m) (dissoc settles k)]
@@ -320,7 +323,7 @@
                    inside (fn [s] (every? (:all-ids m) (:all-ids (:m s))))]
                (-> db
                    (update ::settles #(into {} (remove (comp inside val)) %))
-                   (assoc-in [::settles [id at]] {:m m :from from :t0 at})))
+                   (assoc-in [::settles [id at]] {:m m :from from :t0 nil})))
              db)
            db)))
      db before)))

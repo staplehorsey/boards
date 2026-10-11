@@ -50,7 +50,7 @@
     (if (every? #(get-in db [:items (:file-id viewport-key) :woc :items % :data :locked]) ids)
       db
       (do (reset! moving-object-ids- ids)
-          (move/will-move-objects db viewport-key ids :start-pos start-pos)))))
+          (move/will-move-objects db viewport-key ids :start-pos start-pos :broadcast? true)))))
 
 (defn- snap-moving?
   "Whether moving objects snap: up to 100, one of them snapping. Original: rOf."

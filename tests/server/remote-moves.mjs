@@ -72,8 +72,10 @@ await run('remote moves', async browser => {
     console.log('connector after', after.filter(p => p !== 'nil').join('|').slice(0, 160));
   });
 
-  // A move that comes only with the items (here a keyboard nudge, which shares no move):
-  // the other side eases the object there rather than jumping.
+  // A move that comes only with the items (here a keyboard nudge, which shares no move: the
+  // original's C9e/a5c/B9e tell others only with :broadcast?, which a nudge doesn't pass):
+  // the other side eases the object there rather than jumping. (Shared, the nudge's start and
+  // its one step came some 20 ms apart and were played back within a frame or two.)
   await step('a remote nudge eases into place', async () => {
     await mcp('add_objects', {board_id: boardId, objects: [{type: 'sticky', x: 300, y: 450, text: 'Nudge'}]});
     const note = await waitFor(async () => (await objects(alice.page)).find(o => o.text === 'Nudge'), {message: 'the note'});
@@ -82,11 +84,13 @@ await run('remote moves', async browser => {
     await alice.page.mouse.click(x + width / 2, y + height / 2 + 48);
     await bob.page.evaluate(([board, id]) => {
       const c = $CLJS.cljs.core, kw = (n, ns) => c.keyword(ns, n);
-      window.__nudge = [];
+      window.__nudge = []; window.__nudgeMoves = 0;
       const frame = () => {
-        const o = c.get_in(c.deref($CLJS.uni.flow.app_db), c.vector(kw('objects', 'board.object.state.transient'), c.uuid(board), c.uuid(id)));
+        const db = c.deref($CLJS.uni.flow.app_db);
+        const o = c.get_in(db, c.vector(kw('objects', 'board.object.state.transient'), c.uuid(board), c.uuid(id)));
         const r = o && c.get_in(o, c.vector(kw('data'), kw('rect')));
         if (r) window.__nudge.push(c.get(r, kw('x')));
+        if (c.seq(c.get(db, kw('moves', 'board.multiplayer.moves')))) window.__nudgeMoves++;
         if (window.__nudge.length < 1000) requestAnimationFrame(frame);
       };
       requestAnimationFrame(frame);
@@ -97,6 +101,7 @@ await run('remote moves', async browser => {
     const xs = await bob.page.evaluate(() => window.__nudge);
     const between = xs.filter(v => v > x + 0.5 && v < to - 0.5);
     console.log(`nudged ${x} → ${to}; Bob drew ${between.length} frames between`);
+    assert.equal(await bob.page.evaluate(() => window.__nudgeMoves), 0, 'a nudge is not shared as a move');
     assert.ok(between.length >= 2, 'drawn on its way, not jumped');
     assert.equal(xs[xs.length - 1], to, 'and rests where it is saved');
   });
@@ -180,19 +185,22 @@ await run('remote moves', async browser => {
       };
       requestAnimationFrame(frame);
     }, [boardId, id]);
-    // The middle of the note on Alice's screen (her view may have moved).
+    // The middle of the note on Alice's screen (her view may have moved). The drag goes 300 px
+    // right, or left when that would end in the band by the window's edge where the view pans
+    // (auto-pan): the note then runs on, ever faster, which is not the glide this is about.
     const at = await screenOf(alice.page, x + width / 2, y + height / 2);
+    const dir = at.x + 300 < (alice.page.viewportSize().width - 100) ? 1 : -1;
     await alice.page.mouse.move(at.x, at.y);
     await alice.page.mouse.down();
-    for (let i = 1; i <= 30; i++) { await alice.page.mouse.move(at.x + i * 10, at.y); await alice.page.waitForTimeout(16); }
+    for (let i = 1; i <= 30; i++) { await alice.page.mouse.move(at.x + dir * i * 10, at.y); await alice.page.waitForTimeout(16); }
     await alice.page.mouse.up();
-    await waitFor(async () => (await objects(bob.page)).find(o => o.id === id).rect.x > x + 250, {message: 'the move saved at Bob'});
+    await waitFor(async () => dir * ((await objects(bob.page)).find(o => o.id === id).rect.x - x) > 250, {message: 'the move saved at Bob'});
     await bob.page.waitForTimeout(800);
     const xs = await bob.page.evaluate(() => window.__glide.map(([, x]) => x));
     const moved = xs.filter((v, i) => i && v !== xs[i - 1]).length;
     // (A prediction past a late message may give back a little; going back to the start, ~300 px, is what this is about.)
-    const backs = xs.filter((v, i) => i && v < xs[i - 1] - 20).length;
-    console.log(`Bob drew the note at ${moved} places; went back ${backs} times; ended at ${xs[xs.length - 1]} (from ${x})`);
+    const backs = xs.filter((v, i) => i && dir * (v - xs[i - 1]) < -20).length;
+    console.log(`Bob drew the note at ${moved} places; went back ${backs} times; ended at ${xs[xs.length - 1]} (from ${x}, ${dir > 0 ? 'right' : 'left'})`);
     assert.ok(moved >= 15, 'drawn moving on many frames, not at each message only');
     assert.equal(backs, 0, 'never back towards where it started');
     assert.equal(Math.round(xs[xs.length - 1]), Math.round((await objects(bob.page)).find(o => o.id === id).rect.x), 'it rests where it is saved');

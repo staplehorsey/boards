@@ -173,7 +173,10 @@
   "[anchor focus] of the DOM selection inside `content`."
   [^js content]
   (let [sel (js/window.getSelection)]
-    (when (and sel (pos? (.-rangeCount sel)))
+    ;; (No content: the editor is being taken down, its DOM gone before its effects are
+    ;; cleaned up, and what they dispatch may read the selection: remote items applied
+    ;; then keep it, items.realtime.state/keep-selection. It has none.)
+    (when (and content sel (pos? (.-rangeCount sel)))
       (let [a (dom-position content (.-anchorNode sel) (.-anchorOffset sel))
             f (dom-position content (.-focusNode sel) (.-focusOffset sel))]
         (when (and a f) [a f])))))
