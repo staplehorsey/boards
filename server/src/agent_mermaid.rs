@@ -220,8 +220,9 @@ pub fn parse_flowchart(src: &str) -> ApiResult<Flowchart> {
             loop {
                 let Some((id, def, after)) = read_node(rest) else { return Err(bad(format!("can't read {line:?}"))) };
                 touch(&id, def, &mut nodes, &mut seen_order);
+                // A node is in the first subgraph that names it.
                 if let Some(&g) = open_groups.last() {
-                    if !groups[g].1.contains(&id) {
+                    if !groups.iter().any(|(_, ids)| ids.contains(&id)) {
                         groups[g].1.push(id.clone());
                     }
                 }
@@ -319,7 +320,8 @@ pub fn layout(fc: &Flowchart) -> (HashMap<String, (f64, f64, f64, f64)>, Vec<Opt
         d => d,
     };
     let tips: Vec<bool> = fc.nodes.iter().map(|n| crate::agent_layout::tip_shape(n.shape)).collect();
-    let (ps, routes) = crate::agent_layout::layered_with(&sizes, &tips, &edges, dir);
+    let clusters: Vec<Option<usize>> = fc.nodes.iter().map(|n| fc.groups.iter().position(|(_, m)| m.contains(&n.id))).collect();
+    let (ps, routes) = crate::agent_layout::layered_clustered(&sizes, &tips, &clusters, &edges, dir);
     let placed = fc.nodes.iter().enumerate().map(|(i, n)| (n.id.clone(), (ps[i].0, ps[i].1, sizes[i].0, sizes[i].1))).collect();
     (placed, routes)
 }

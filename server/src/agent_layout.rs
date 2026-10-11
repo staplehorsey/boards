@@ -483,7 +483,41 @@ pub fn report(geos: &[Geo], focus: Option<&HashSet<Uuid>>) -> Value {
             }
         }
     }
-    let total = overlaps.len() + through.len() + labels.len() + overflow.len() + outside.len();
+    // Sections over objects that aren't theirs, and over each other.
+    let mut sections = vec![];
+    let containers: Vec<&Geo> = geos.iter().filter(|g| g.container && g.rect.is_some()).collect();
+    for s in &containers {
+        let sr = s.rect.unwrap();
+        let mine = |g: &Geo| -> bool {
+            let mut cur = g.parent;
+            for _ in 0..50 {
+                match cur {
+                    Some(p) if p == s.id => return true,
+                    Some(p) => cur = by.get(&p).and_then(|x| x.parent),
+                    None => return false,
+                }
+            }
+            false
+        };
+        for n in &nodes {
+            let r = n.rect.unwrap();
+            if mine(n) || sr.intersect(&r.inset(1.0)).is_none_or(|x| x.area() <= 4.0) || !involved(&[s.id, n.id]) {
+                continue;
+            }
+            let how = if sr.contains(&r, 1.0) { "inside, but not in it (give it parent: the section, or move it out)" } else { "half over its edge" };
+            sections.push(json!({ "section": s.id, "section_name": s.name(), "object": n.id, "object_name": n.name(), "how": how }));
+        }
+        for t in &containers {
+            if t.id <= s.id || mine(t) || by.get(&s.id).is_some_and(|x| x.parent == Some(t.id)) {
+                continue;
+            }
+            let tr = t.rect.unwrap();
+            if sr.intersect(&tr).is_some_and(|x| x.area() > 4.0) && !sr.contains(&tr, 1.0) && !tr.contains(&sr, 1.0) && involved(&[s.id, t.id]) {
+                sections.push(json!({ "section": s.id, "section_name": s.name(), "object": t.id, "object_name": t.name(), "how": "the two sections overlap" }));
+            }
+        }
+    }
+    let total = overlaps.len() + through.len() + labels.len() + overflow.len() + outside.len() + sections.len();
     let cap = |v: Vec<Value>| -> Value {
         let n = v.len();
         let mut v: Vec<Value> = v.into_iter().take(MAX_LISTED).collect();
@@ -499,6 +533,7 @@ pub fn report(geos: &[Geo], focus: Option<&HashSet<Uuid>>) -> Value {
         "label_collisions": cap(labels),
         "text_overflow": cap(overflow),
         "out_of_section": cap(outside),
+        "section_overlaps": cap(sections),
     });
     if focus.is_some() && elsewhere > 0 {
         out["elsewhere_on_board"] = json!(elsewhere);
@@ -646,6 +681,7 @@ enum Kind {
 
 struct GNode {
     kind: Kind,
+    cluster: Option<usize>,
     rank: usize,
     w: f64,
     h: f64,
@@ -695,6 +731,31 @@ fn place_in_order(targets: &[f64], weights: &[f64], seps: &[f64]) -> Vec<f64> {
     out
 }
 
+/// A layer's order with each cluster's nodes together, where its nodes are on average.
+fn regroup(rank: Vec<usize>, g: &[GNode]) -> Vec<usize> {
+    let mut sum: HashMap<usize, (f64, f64)> = HashMap::new();
+    for (i, &v) in rank.iter().enumerate() {
+        if let Some(c) = g[v].cluster {
+            let e = sum.entry(c).or_insert((0.0, 0.0));
+            e.0 += i as f64;
+            e.1 += 1.0;
+        }
+    }
+    if sum.is_empty() {
+        return rank;
+    }
+    let mut keyed: Vec<(f64, usize, usize, usize)> = rank
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| match g[v].cluster {
+            Some(c) => (sum[&c].0 / sum[&c].1, c, i, v),
+            None => (i as f64, usize::MAX, i, v),
+        })
+        .collect();
+    keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    keyed.into_iter().map(|k| k.3).collect()
+}
+
 fn crossings(ranks: &[Vec<usize>], g: &[GNode]) -> usize {
     let mut pos = vec![0usize; g.len()];
     for r in ranks {
@@ -735,6 +796,19 @@ pub fn tip_shape(shape: &str) -> bool {
 }
 
 pub fn layered_with(sizes: &[(f64, f64)], tips: &[bool], edges: &[LEdge], dir: &str) -> (Vec<(f64, f64)>, Vec<Option<Route>>) {
+    layered_clustered(sizes, tips, &vec![None; sizes.len()], edges, dir)
+}
+
+/// Room between a cluster's nodes and the others in a layer (its section's
+/// padding either side and a gap), and above and below it.
+const CLUSTER_GAP: f64 = 96.0;
+const CLUSTER_TOP: f64 = 64.0;
+const CLUSTER_BOTTOM: f64 = 32.0;
+
+/// `layered_with`, with clusters (`clusters`: each node's, as a subgraph's
+/// nodes are drawn in a section): a cluster's nodes stay side by side in each
+/// layer, with room around them for the section, which the others keep out of.
+pub fn layered_clustered(sizes: &[(f64, f64)], tips: &[bool], clusters: &[Option<usize>], edges: &[LEdge], dir: &str) -> (Vec<(f64, f64)>, Vec<Option<Route>>) {
     let horizontal = matches!(dir, "LR" | "RL");
     // Laid out top to bottom; a horizontal layout has its sizes turned.
     let sz: Vec<(f64, f64)> = sizes.iter().map(|&(w, h)| if horizontal { (h, w) } else { (w, h) }).collect();
@@ -798,7 +872,10 @@ pub fn layered_with(sizes: &[(f64, f64)], tips: &[bool], edges: &[LEdge], dir: &
     // 3. Ranks: layers at even ranks, the bands between them at odd ones. Each edge
     //    is a chain through the ranks between its ends: its label (or a lane) in its
     //    middle band, lanes elsewhere.
-    let mut g: Vec<GNode> = (0..n).map(|v| GNode { kind: Kind::Real(v), rank: 2 * layer[v], w: sz[v].0, h: sz[v].1, x: 0.0, up: vec![], down: vec![] }).collect();
+    let cluster_of = |v: usize| clusters.get(v).copied().flatten();
+    let mut g: Vec<GNode> = (0..n)
+        .map(|v| GNode { kind: Kind::Real(v), cluster: cluster_of(v), rank: 2 * layer[v], w: sz[v].0, h: sz[v].1, x: 0.0, up: vec![], down: vec![] })
+        .collect();
     let mut chains: Vec<Vec<usize>> = vec![vec![]; edges.len()];
     for (i, o) in oriented.iter().enumerate() {
         let Some((a, b)) = *o else { continue };
@@ -817,7 +894,9 @@ pub fn layered_with(sizes: &[(f64, f64)], tips: &[bool], edges: &[LEdge], dir: &
             } else {
                 (Kind::Lane(i), 0.0, 0.0)
             };
-            g.push(GNode { kind, rank: r, w, h, x: 0.0, up: vec![], down: vec![] });
+            // A lane between two nodes of a cluster is in it.
+            let cluster = if cluster_of(a) == cluster_of(b) { cluster_of(a) } else { None };
+            g.push(GNode { kind, cluster, rank: r, w, h, x: 0.0, up: vec![], down: vec![] });
             chain.push(g.len() - 1);
         }
         chain.push(b);
@@ -854,7 +933,7 @@ pub fn layered_with(sizes: &[(f64, f64)], tips: &[bool], edges: &[LEdge], dir: &
                 })
                 .collect();
             keyed.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-            ranks[r] = keyed.into_iter().map(|(_, v)| v).collect();
+            ranks[r] = regroup(keyed.into_iter().map(|(_, v)| v).collect(), &g);
             for (i, &v) in ranks[r].iter().enumerate() {
                 pos[v] = i as f64;
             }
@@ -865,11 +944,12 @@ pub fn layered_with(sizes: &[(f64, f64)], tips: &[bool], edges: &[LEdge], dir: &
             best = ranks.clone();
         }
     }
-    let ranks = best;
+    let ranks: Vec<Vec<usize>> = best.into_iter().map(|r| regroup(r, &g)).collect();
     // 5. Places across: packed, then pulled towards the neighbours (lanes harder, to run straight).
     let sep = |a: &GNode, b: &GNode| -> f64 {
         let gap = if matches!(a.kind, Kind::Real(_)) && matches!(b.kind, Kind::Real(_)) { NODE_GAP } else { LANE_GAP };
-        (a.w + b.w) / 2.0 + gap
+        let apart = if a.cluster != b.cluster && (a.cluster.is_some() || b.cluster.is_some()) { CLUSTER_GAP } else { 0.0 };
+        (a.w + b.w) / 2.0 + gap + apart
     };
     for r in &ranks {
         let mut x = 0.0;
@@ -905,6 +985,49 @@ pub fn layered_with(sizes: &[(f64, f64)], tips: &[bool], edges: &[LEdge], dir: &
             for (i, &v) in rk.iter().enumerate() {
                 g[v].x = xs[i];
             }
+        }
+    }
+    // A cluster's section spans its nodes' places in all its layers: the others in those
+    // layers move out of it, with what is beyond them on their side.
+    for _ in 0..3 {
+        let mut ext: HashMap<usize, (f64, f64, usize, usize)> = HashMap::new();
+        for v in g.iter().filter(|v| matches!(v.kind, Kind::Real(_))) {
+            if let Some(c) = v.cluster {
+                let e = ext.entry(c).or_insert((f64::MAX, f64::MIN, v.rank, v.rank));
+                *e = (e.0.min(v.x - v.w / 2.0), e.1.max(v.x + v.w / 2.0), e.2.min(v.rank), e.3.max(v.rank));
+            }
+        }
+        let mut moved = false;
+        for (c, (x0, x1, r0, r1)) in ext {
+            let (x0, x1) = (x0 - CLUSTER_GAP / 2.0, x1 + CLUSTER_GAP / 2.0);
+            let mid = (x0 + x1) / 2.0;
+            for r in r0..=r1 {
+                let rk = ranks[r].clone();
+                for (i, &v) in rk.iter().enumerate() {
+                    if g[v].cluster == Some(c) || matches!(g[v].kind, Kind::Lane(_)) {
+                        continue;
+                    }
+                    let (l, rr) = (g[v].x - g[v].w / 2.0, g[v].x + g[v].w / 2.0);
+                    if rr <= x0 || l >= x1 {
+                        continue;
+                    }
+                    moved = true;
+                    if g[v].x < mid {
+                        let d = rr - x0;
+                        for &u in &rk[..=i] {
+                            g[u].x -= d;
+                        }
+                    } else {
+                        let d = x1 - l;
+                        for &u in &rk[i..] {
+                            g[u].x += d;
+                        }
+                    }
+                }
+            }
+        }
+        if !moved {
+            break;
         }
     }
     // Straight where they nearly are: a chain's step that would jog a few pixels
@@ -1037,6 +1160,17 @@ pub fn layered_with(sizes: &[(f64, f64)], tips: &[bool], edges: &[LEdge], dir: &
         let t = ntracks.get(&(band, upper)).copied().unwrap_or(0);
         if t == 0 { CHANNEL } else { CHANNEL + TRACK * t as f64 }
     };
+    // The layers where each cluster starts and ends: room above for its section's title, below for its edge.
+    let mut first_rank: HashMap<usize, usize> = HashMap::new();
+    let mut last_rank: HashMap<usize, usize> = HashMap::new();
+    for v in g.iter().filter(|v| matches!(v.kind, Kind::Real(_))) {
+        if let Some(c) = v.cluster {
+            let f = first_rank.entry(c).or_insert(v.rank);
+            *f = (*f).min(v.rank);
+            let l = last_rank.entry(c).or_insert(v.rank);
+            *l = (*l).max(v.rank);
+        }
+    }
     let mut y = 0.0;
     for r in 0..nranks {
         top[r] = y;
@@ -1044,7 +1178,11 @@ pub fn layered_with(sizes: &[(f64, f64)], tips: &[bool], edges: &[LEdge], dir: &
             ranks[r].iter().map(|&v| g[v].h).fold(0.0, f64::max)
         } else {
             let lh = ranks[r].iter().map(|&v| g[v].h).fold(0.0, f64::max);
+            let starts = first_rank.values().any(|&f| f == r + 1);
+            let ends = last_rank.values().any(|&l| l + 1 == r);
             (channel_h(r, true) + lh + channel_h(r, false)).max(BAND_MIN)
+                + if starts { CLUSTER_TOP } else { 0.0 }
+                + if ends { CLUSTER_BOTTOM } else { 0.0 }
         };
         y += height[r];
     }
@@ -1353,6 +1491,24 @@ mod tests {
         assert!(ps[0].1 < ps[1].1 && ps[1].1 < ps[3].1 && ps[3].1 < ps[4].1, "down the layers");
         let (ps, _) = layered(&sizes, &edges, "LR");
         assert!(ps[0].0 < ps[1].0 && ps[3].0 < ps[4].0, "left to right");
+    }
+
+    #[test]
+    fn clusters_keep_others_out_of_their_sections() {
+        let sizes = vec![(160.0, 80.0); 7];
+        let e = |a, b| LEdge { from: a, to: b, label: None };
+        // 0 -> 1, 2 (cluster 0: 1, 3, 4), 2 (cluster 1: 2, 5), 6 out of both.
+        let edges = vec![e(0, 1), e(0, 2), e(1, 3), e(1, 4), e(2, 5), e(0, 6), e(6, 4)];
+        let clusters = vec![None, Some(0), Some(1), Some(0), Some(0), Some(1), None];
+        let (ps, _) = layered_clustered(&sizes, &[false; 7], &clusters, &edges, "TB");
+        for c in [0usize, 1] {
+            let members: Vec<usize> = (0..7).filter(|&v| clusters[v] == Some(c)).collect();
+            let r = members.iter().map(|&v| Rect::new(ps[v].0, ps[v].1, 160.0, 80.0)).reduce(|a, b| a.union(&b)).unwrap();
+            let section = Rect::new(r.x - 30.0, r.y - 60.0, r.w + 60.0, r.h + 90.0);
+            for v in (0..7).filter(|&v| clusters[v] != Some(c)) {
+                assert!(section.intersect(&Rect::new(ps[v].0, ps[v].1, 160.0, 80.0)).is_none(), "node {v} in cluster {c}'s section");
+            }
+        }
     }
 
     #[test]

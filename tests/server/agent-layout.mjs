@@ -159,7 +159,8 @@ await run('agent layout', async browser => {
     const board = (await mcp('create_board', {workspace_id: workspace, title: 'Laid out'})).id;
     const made = await mcp('flowchart_create', {board_id: board, x: 0, y: 0, mermaid: [
       'graph TD', '  A[Web client] -->|HTTPS| B[API]', '  A -->|websocket| C[Sync hub]', '  B -->|reads and writes| D[(Postgres)]',
-      '  C -->|commits| D', '  A -->|downloads| E[Assets]', '  B -->|uploads| E', '  D -.->|replays| C'].join('\n')});
+      '  C -->|commits| D', '  A -->|downloads| E[Assets]', '  B -->|uploads| E', '  D -.->|replays| C',
+      '  subgraph Storage', '    D', '    E', '  end', '  subgraph Live', '    C', '  end'].join('\n')});
     assert.equal(made.layout_report.ok, true, JSON.stringify(made.layout_report));
     const stickies = await mcp('add_objects', {board_id: board, objects: [
       {type: 'section', ref: 's', text: 'Notes', x: 1200, y: 0},
