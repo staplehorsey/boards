@@ -58,6 +58,7 @@ await run('collaboration', async browser => {
   await step('a reload keeps everything', async () => {
     await bob.page.reload();
     await ready(bob.page);
+    await waitFor(() => bob.page.evaluate(() => window.__boards.openRooms().length > 0), {message: 'Bob\'s board\'s room open'});
     const texts = (await objects(bob.page)).filter(o => !o.deleted).map(o => o.text);
     assert.ok(texts.some(t => t.includes('Hello from Alice')), `after reload: ${texts}`);
     assert.ok(texts.some(t => t.includes('Hi Alice')), `after reload: ${texts}`);
@@ -99,6 +100,44 @@ await run('collaboration', async browser => {
     });
     await waitFor(async () => (await objects(bob.page)).some(o => o.text.includes('Missed by Bob')),
       {timeout: 15000, message: 'Alice\'s sticky at Bob after reconnecting'});
+  });
+
+  // A reconnected socket hears a board's changes in its room once it has asked for its rooms;
+  // before that it is told of them ("changed") once a board. Bob's own write as the socket
+  // opened used that up, so Alice's changes until the room was his again were never read
+  // (seen as the step above failing now and then, when the rooms came late on a busy server).
+  // Here his rooms are held until Alice's sticky is saved.
+  await step('changes made before a reconnected socket has its rooms are read too', async () => {
+    let hold = false;
+    const held = [];
+    await bob.ctx.routeWebSocket(/events\.sub/, ws => {
+      const server = ws.connectToServer();
+      ws.onMessage(m => (hold && typeof m === 'string' && m.startsWith('{"type":"rooms"')) ? held.push(() => server.send(m)) : server.send(m));
+      server.onMessage(m => ws.send(m));
+    });
+    // (A route takes effect in pages loaded after it.)
+    await bob.page.reload();
+    await ready(bob.page);
+    await waitFor(() => bob.page.evaluate(() => window.__boards.openRooms().length > 0), {message: 'Bob\'s board\'s room open'});
+    hold = true;
+    await bob.page.evaluate(() => window.__boards.dropConnection());
+    await tool(bob.page, 'Sticky note');
+    await bob.page.mouse.click(400, 800);
+    await editing(bob.page);
+    await bob.page.keyboard.type('Bob again');
+    await bob.page.keyboard.press('Escape');
+    await waitFor(async () => (await objects(alice.page)).some(o => o.text.includes('Bob again')), {timeout: 15000, message: 'Bob reconnected, his sticky at Alice'});
+    await waitFor(() => held.length > 0, {message: 'Bob asks for his rooms'});
+    await tool(alice.page, 'Sticky note');
+    await alice.page.mouse.click(1000, 800);
+    await editing(alice.page);
+    await alice.page.keyboard.type('Before the room');
+    await alice.page.keyboard.press('Escape');
+    await waitFor(() => alice.page.evaluate(() => !window.__boards.saving()), {message: 'Alice\'s sticky saved'});
+    hold = false;
+    held.forEach(send => send());
+    await waitFor(async () => (await objects(bob.page)).some(o => o.text.includes('Before the room')),
+      {timeout: 15000, message: 'Alice\'s sticky at Bob once his room is open'});
   });
 
   await step('deleting is live too', async () => {

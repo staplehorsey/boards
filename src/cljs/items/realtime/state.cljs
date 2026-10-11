@@ -804,11 +804,16 @@
                       (sync-since!)))
       ;; The boards open in the server's rooms (from the stags in `at` on): what changed on
       ;; them before, as told, is read.
-      "opened" (let [at (js->clj (aget msg "at"))]
-                 (swap! state update :room-stags
-                        (fn [rs] (merge-with (fn [heard from] heard) rs (select-keys at (keys (:rooms @state))))))
-                 (rooms-opened! (set (keys at)))
-                 (when (:behind @state) (sync-since!)))
+      ;; A board's room delivers from its stag in `at` on; what changed before that and after
+      ;; what was read of it (all, when its room is new on this socket: after a reconnect, or
+      ;; a reload) was told once at most ("changed", once a board until the rooms are asked
+      ;; for): a change of ours, written as the socket opened, used that up, and others'
+      ;; changes after it were never read. They are read now.
+      "opened" (let [at (select-keys (js->clj (aget msg "at")) (keys (:rooms @state)))
+                     gap? (some (fn [[b from]] (let [heard (get-in @state [:room-stags b])] (or (nil? heard) (< heard from)))) at)]
+                 (swap! state update :room-stags (fn [rs] (merge-with (fn [heard from] heard) rs at)))
+                 (rooms-opened! (set (keys (js->clj (aget msg "at")))))
+                 (when (or gap? (:behind @state)) (sync-since!)))
       "resync" (sync-since! (aget msg "since"))
       "account" (flow/dispatch (keyword "account.state.events" "account-event") (aget msg "event")
                                (some-> (aget msg "workspace-id") uuid))
