@@ -1,6 +1,6 @@
 // Service worker of the local app: network-first caching of the app's own
 // files so the library opens offline. Mirrors the reference host's sw.js
-// (built into dist/ by scripts/build-static.mjs).
+// (built into dist/ by scripts/build-reference.mjs).
 // /local/assets/<id> answers the uploads the page keeps in its IndexedDB
 // (database boards-browser-v1, store "assets": see local.browser-db), so the
 // renderer's image cache and downloads can fetch them by URL.

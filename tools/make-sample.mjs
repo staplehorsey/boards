@@ -6,7 +6,7 @@
 // drawing and an image).
 //
 // The board is drawn with real input in the reference build (dist/, see
-// `npm run build:static`), then exported from the rewrite (target/next, see
+// `npm run build:reference`), then exported from the rewrite (target/next, see
 // `npm run next:build`) with its own "Export board…" action, so the shipped
 // file is exactly what a person's export would be and opening it goes
 // through the same import as any other .boards file.

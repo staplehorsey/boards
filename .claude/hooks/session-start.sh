@@ -20,7 +20,7 @@ EDN
 npm install --no-audit --no-fund
 
 # The parity harness compares against the reference build in dist/.
-npm run build:static >/dev/null
+npm run build:reference >/dev/null
 
 # Drops partial downloads and error pages cached in place of artifacts.
 clean_m2() {

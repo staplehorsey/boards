@@ -2,6 +2,8 @@
 
 The original application code is retained, rather than recreating its appearance in a different editor. This does not establish complete runtime parity with the former hosted application. No original source maps or server code were available.
 
+This is a historical record. The development server and the end-to-end suites it describes (`npm start`, `test:e2e`, `test:browser`, `test:library`) have been removed; the recovered build lives on only as the parity reference (`npm run build:reference`).
+
 ## Verified
 
 `npm test` validates module syntax and complete runtime URL mapping, the embedded spelling WebAssembly binary, atomic document replacement, stale-write rejection, previous-version backup, multipart asset assembly, and binary backup payloads.

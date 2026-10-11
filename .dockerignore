@@ -18,6 +18,5 @@ tools
 .nightshift
 .claude
 .env
-public/generated
 src/recovered
 **/*.swp

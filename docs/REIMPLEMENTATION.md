@@ -5,7 +5,7 @@ We are rewriting the Boards client as readable ClojureScript. The recovered bund
 The same human interactions run against both builds, and we compare what each one renders, persists, and dispatches.
 Work proceeds by hill-climbing that score.
 
-- **Reference**: `src/recovered/` plus `src/bridge.js`, built to `dist/` (`npm run build:static`). It is frozen,
+- **Reference**: `src/recovered/` plus `src/bridge.js`, built to `dist/` (`npm run build:reference`). It is frozen,
   except for host adapters and the parity probe.
 - **Next**: `src/cljs/`, built by shadow-cljs to `target/next/`. This is the human-editable application.
 

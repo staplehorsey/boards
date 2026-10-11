@@ -26,7 +26,7 @@ repository root.
 
 ### Today
 
-- `npm run build:static` still packages the **recovered reference build**
+- `npm run build:reference` still packages the **recovered reference build**
   (`src/recovered/`, `src/bridge.js`) into `dist/`, not the ClojureScript
   client. Verified: it builds in 2 s, 192 MB (149 MB of it the spelling
   dictionaries). It is the parity reference, not a product.
@@ -386,7 +386,7 @@ Built in this container (Linux x64, Node 22, Docker 29) on 2026-10-07:
 
 | Command | Result |
 |---|---|
-| `npm run build:static` | the reference build in `dist/` in 2 s (192 MB, 149 MB of it spelling dictionaries) |
+| `npm run build:reference` | the reference build in `dist/` in 2 s (192 MB, 149 MB of it spelling dictionaries) |
 | `npm run dist:web` | `dist/web/` in 4.5 min (174 MB, one hashed `js/main.<hash>.js`); `npm run test:web` serves it like a CDN (SPA fallback only) and checks boot, the versioned service worker, the fallback and an offline reload: passes |
 | `npm run desktop:dist:linux` | `Boards-0.1.0-linux-x86_64.AppImage` (131 MB) and `Boards-0.1.0-linux-amd64.deb` (105 MB) in 10.5 min (electron-builder 26.15.3 downloads Electron, AppImage tooling and fpm); `npm run desktop:test` (unit + Electron end-to-end under xvfb) passes |
 | `npm run dist:server` (`docker build`) | **not built here**: Docker Hub answered 429 (rate limit) for the `rust`, `eclipse-temurin` and `caddy` base images, and with them (pullable through `mirror.gcr.io`) the build needs ~5 GB of disk this shared container didn't have. An image built from the previous Dockerfile (`boards:test`) exists here; the changes since are the version build argument, `server/build.rs` and `.dockerignore`. Build it once on a machine with room. |

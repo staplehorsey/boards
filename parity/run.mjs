@@ -21,7 +21,7 @@ const targets = (option('targets') || 'reference,next').split(',');
 const OUT = path.join(ROOT, 'parity/out');
 
 const exists = file => access(file).then(() => true, () => false);
-if (targets.includes('reference') && !(await exists(path.join(ROOT, 'dist/index.html')))) execSync('npm run build:static', {cwd: ROOT, stdio: 'inherit'});
+if (targets.includes('reference') && !(await exists(path.join(ROOT, 'dist/index.html')))) execSync('npm run build:reference', {cwd: ROOT, stdio: 'inherit'});
 if (targets.includes('next') && !process.env.PARITY_SELF && !(await exists(path.join(ROOT, 'target/next/js/main.js')))) execSync('npx shadow-cljs compile app', {cwd: ROOT, stdio: 'inherit'});
 
 const scenarioDir = path.join(ROOT, 'parity/scenarios');
