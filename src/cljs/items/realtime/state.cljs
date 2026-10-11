@@ -463,8 +463,10 @@
     ;; The server's versions are what the next local change is a diff against.
     (set-base! (filter (fn [r] (some #(= (:item-id r) (:item-id %)) items)) remotes))
     ;; Those an order-key collision moved (board.state.sync, items.state.tree): their new
-    ;; key is written back, as the original does.
-    (when-let [moved (seq (keep #(items/get-item db %) (:sync/write-back db)))]
+    ;; key is written back, as the original does; so are the objects that came without a
+    ;; drawing and were laid out here (board.state.sync/render-unrendered). Not by a
+    ;; client that may not write them: its own version would stay pending.
+    (when-let [moved (and (= :readwrite (:access @state)) (seq (keep #(items/get-item db %) (:sync/write-back db))))]
       (queue! moved))
     (when (remote-moves/busy? db) (smooth/kick!))
     (-> (dissoc db :sync/write-back)
