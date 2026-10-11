@@ -245,10 +245,41 @@ async fn add_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResult<
         made_all.extend(made.into_iter().map(|m| (oi, m)));
     }
     fit_sections(&objs, &mut made_all);
-    let writes: Vec<ItemWrite> = made_all
+    let mut writes: Vec<ItemWrite> = made_all
         .iter()
         .map(|(_, m)| ItemWrite { restore: false, item_id: m.id, parent_id: Some(board), item_type: "object".into(), data: transit::encode(&m.data), title: String::new(), deleted: false })
         .collect();
+    // Branches added to a mind map on the board: the map laid out again with them, as the client will.
+    if made_all.iter().any(|(oi, _)| objs[*oi]["type"].as_str() == Some("mindmap_node")) {
+        let children = items::children(&st.db, board).await?;
+        let mut order: Vec<Uuid> = children.iter().filter(|i| i.item_type == "object").map(|i| i.item_id).collect();
+        let mut data: HashMap<Uuid, Value> = children.iter().filter(|i| i.item_type == "object").map(|i| (i.item_id, transit::decode(&i.data))).collect();
+        for (_, m) in &made_all {
+            order.push(m.id);
+            data.insert(m.id, m.data.clone());
+        }
+        let roots: std::collections::HashSet<Uuid> = made_all
+            .iter()
+            .filter(|(oi, _)| objs[*oi]["type"].as_str() == Some("mindmap_node"))
+            .map(|(_, m)| crate::agent_arrange::mindmap_root(&data, m.id))
+            .collect();
+        for root in roots {
+            for id in crate::agent_arrange::relayout_mindmap(&mut data, &order, root) {
+                let mut d = data[&id].clone();
+                if let Some(m) = d.as_object_mut() {
+                    m.remove(":gfx");
+                    m.remove(":rgfx");
+                }
+                match writes.iter_mut().find(|w| w.item_id == id) {
+                    Some(w) => w.data = transit::encode(&d),
+                    None => {
+                        let item = children.iter().find(|i| i.item_id == id).unwrap();
+                        writes.push(ItemWrite { restore: false, item_id: id, parent_id: item.parent_id, item_type: item.item_type.clone(), data: transit::encode(&d), title: item.title.clone(), deleted: false });
+                    }
+                }
+            }
+        }
+    }
     let mut all: Vec<ItemWrite> = vec![];
     if let Some(nd) = ctx.board_data_changed.take() {
         all.push(ItemWrite { restore: false, item_id: b.item_id, parent_id: b.parent_id, item_type: b.item_type.clone(), data: transit::encode(&nd), title: b.title.clone(), deleted: false });
@@ -490,6 +521,31 @@ async fn update_objects(st: &AppState, user: &CurrentUser, a: &Value) -> ApiResu
         }
         updated.insert(id);
         writes.push(ItemWrite { restore: false, item_id: id, parent_id: item.parent_id, item_type: item.item_type, data: transit::encode(&d), title: item.title, deleted: false });
+    }
+    // A mind map node moved or retitled: its map laid out again from its root, as the client
+    // will (the nodes following the root).
+    let maps: Vec<Uuid> = writes.iter().filter(|w| transit::decode(&w.data)[":object-type"].as_str() == Some(":mindmap")).map(|w| w.item_id).collect();
+    if !maps.is_empty() {
+        let children = items::children(&st.db, board).await?;
+        let order: Vec<Uuid> = children.iter().filter(|i| i.item_type == "object").map(|i| i.item_id).collect();
+        let mut data: HashMap<Uuid, Value> = children.iter().filter(|i| i.item_type == "object").map(|i| (i.item_id, transit::decode(&i.data))).collect();
+        for w in &writes {
+            data.insert(w.item_id, transit::decode(&w.data));
+        }
+        let roots: std::collections::HashSet<Uuid> = maps.iter().map(|m| crate::agent_arrange::mindmap_root(&data, *m)).collect();
+        for root in roots {
+            for id in crate::agent_arrange::relayout_mindmap(&mut data, &order, root) {
+                let item = children.iter().find(|i| i.item_id == id).unwrap();
+                let mut d = data[&id].clone();
+                if let Some(m) = d.as_object_mut() {
+                    m.remove(":gfx");
+                    m.remove(":rgfx");
+                }
+                writes.retain(|w| w.item_id != id);
+                writes.push(ItemWrite { restore: false, item_id: id, parent_id: item.parent_id, item_type: item.item_type.clone(), data: transit::encode(&d), title: item.title.clone(), deleted: false });
+                updated.insert(id);
+            }
+        }
     }
     writes.append(&mut ctx.extra);
     items::write(&st.db, &st.hub, b.workspace_id, user.user_id, writes, None).await?;

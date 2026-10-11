@@ -54,6 +54,54 @@ fn uuid_at(d: &Value, k: &str) -> Option<Uuid> {
     d[k].as_str().and_then(|s| Uuid::parse_str(s).ok())
 }
 
+/// The root of the mind map node `id` is in.
+pub fn mindmap_root(data: &HashMap<Uuid, Value>, id: Uuid) -> Uuid {
+    let mut cur = id;
+    for _ in 0..1000 {
+        match uuid_at(&data[&cur], ":parent-object-id").filter(|p| data.get(p).is_some_and(|d| d[":object-type"].as_str() == Some(":mindmap"))) {
+            Some(p) => cur = p,
+            None => break,
+        }
+    }
+    cur
+}
+
+/// Lays the mind map of `root` out again where its root is (as the client
+/// will: agent_layout::mindmap), its nodes sized to their text; answers the
+/// nodes it placed.
+pub fn relayout_mindmap(data: &mut HashMap<Uuid, Value>, order: &[Uuid], root: Uuid) -> Vec<Uuid> {
+    let mut members = vec![root];
+    let mut k = 0;
+    while k < members.len() {
+        let p = members[k].to_string();
+        for i in order {
+            if data[i][":object-type"].as_str() == Some(":mindmap") && data[i][":parent-object-id"].as_str() == Some(p.as_str()) {
+                members.push(*i);
+            }
+        }
+        k += 1;
+    }
+    let index: HashMap<Uuid, usize> = members.iter().enumerate().map(|(i, id)| (*id, i)).collect();
+    let nodes: Vec<MNode> = members
+        .iter()
+        .map(|id| {
+            let d = &data[id];
+            let level = d[":level"].as_i64().unwrap_or(0);
+            let (w, h) = tx::mindmap_node_size(&crate::agent::text_of(&d[":content"]), level);
+            let side = d[":style"][":side"].as_str().or(d[":inherited-style"][":side"].as_str());
+            MNode { parent: uuid_at(d, ":parent-object-id").and_then(|p| index.get(&p).copied()), w, h, level, before: matches!(side, Some(":left" | ":top")) }
+        })
+        .collect();
+    let Some(r0) = rect_of(&data[&root]) else { return vec![] };
+    let vertical = data[&root][":inherited-style"][":layout"].as_str() == Some(":vertical");
+    for (id, r) in members.iter().zip(mindmap(&nodes, r0.x, r0.y, vertical)) {
+        let d = data.get_mut(id).unwrap();
+        d[":rect"] = json!({ ":x": r.x.round(), ":y": r.y.round(), ":width": r.w, ":height": r.h });
+        d[":needs-relayout?"] = json!(true);
+    }
+    members
+}
+
 pub async fn call(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> ApiResult<Option<Value>> {
     if name != "layout_objects" {
         return Ok(None);
@@ -238,36 +286,7 @@ pub async fn call(st: &AppState, user: &CurrentUser, name: &str, a: &Value) -> A
                     .filter(|i| ids.as_ref().is_none_or(|s| s.contains(i)))
                     .collect();
                 for root in roots {
-                    let mut members = vec![root];
-                    let mut k = 0;
-                    while k < members.len() {
-                        let p = members[k].to_string();
-                        for i in &order {
-                            if data[i][":object-type"].as_str() == Some(":mindmap") && data[i][":parent-object-id"].as_str() == Some(p.as_str()) {
-                                members.push(*i);
-                            }
-                        }
-                        k += 1;
-                    }
-                    let index: HashMap<Uuid, usize> = members.iter().enumerate().map(|(i, id)| (*id, i)).collect();
-                    let nodes: Vec<MNode> = members
-                        .iter()
-                        .map(|id| {
-                            let d = &data[id];
-                            let level = d[":level"].as_i64().unwrap_or(0);
-                            let (w, h) = tx::mindmap_node_size(&crate::agent::text_of(&d[":content"]), level);
-                            let side = d[":style"][":side"].as_str().or(d[":inherited-style"][":side"].as_str());
-                            MNode { parent: uuid_at(d, ":parent-object-id").and_then(|p| index.get(&p).copied()), w, h, level, before: matches!(side, Some(":left" | ":top")) }
-                        })
-                        .collect();
-                    let r0 = rect(&data, &root);
-                    let vertical = data[&root][":inherited-style"][":layout"].as_str() == Some(":vertical");
-                    for (id, r) in members.iter().zip(mindmap(&nodes, r0.x, r0.y, vertical)) {
-                        let d = data.get_mut(id).unwrap();
-                        d[":rect"] = json!({ ":x": r.x.round(), ":y": r.y.round(), ":width": r.w, ":height": r.h });
-                        d[":needs-relayout?"] = json!(true);
-                        changed.insert(*id);
-                    }
+                    changed.extend(relayout_mindmap(&mut data, &order, root));
                 }
             }
         }
