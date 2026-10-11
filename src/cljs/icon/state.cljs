@@ -144,7 +144,9 @@
   signed in. This isn't an event here: the local app has no sign-in, so the reference never loads
   the index, and an event would show as a difference in what the two do at start."
   []
-  (-> (js/fetch index-url)
+  ;; (Asking the server each time: the index isn't named by its content, and a copy a browser
+  ;; kept from an earlier build names icon files that build renamed.)
+  (-> (js/fetch index-url #js {:cache "no-cache"})
       (.then (fn [^js res] (if (.-ok res) (.json res) (throw (js/Error. (str "HTTP " (.-status res)))))))
       (.then #(swap! flow/app-db did-load-index {:success true :body %}))
       (.catch #(swap! flow/app-db did-load-index {:success false :body (.-message %)}))))

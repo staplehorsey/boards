@@ -145,7 +145,10 @@ pub fn router(state: AppState) -> Router {
     }
     if let Some(dir) = state.config.client_dir.clone() {
         let index = format!("{dir}/index.html");
-        app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));
+        let client = Router::new()
+            .fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)))
+            .layer(axum::middleware::from_fn(client_cache));
+        app = app.fallback_service(client);
     }
     app.layer(axum::middleware::map_response(version_header))
         .layer(axum::middleware::from_fn(visitors::frame_headers))
@@ -298,9 +301,51 @@ async fn shutdown() {
 /// Every answer says which Boards the server is (`x-boards-version`), so an
 /// open app sees when the server was upgraded under it and offers to reload
 /// (the original's app.version.state/set-new-version-available).
+/// How long a browser may keep a file of the client: for good when its name has a hash
+/// of its content (a new build names it anew), else only after asking again (the page,
+/// `js/main.js`, the icon index, fonts: a 304 when unchanged). Without a Cache-Control,
+/// a browser guesses from Last-Modified and kept the previous build, and an icon index
+/// naming icon files a new build had renamed (an empty icon picker), for days.
+async fn client_cache(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    let hashed = content_hashed(req.uri().path());
+    let mut res = next.run(req).await;
+    let value = if hashed { "public, max-age=31536000, immutable" } else { "no-cache" };
+    res.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static(value));
+    res
+}
+
+/// Whether a file name carries a hash of its content: 8 or more hex digits between a `_`,
+/// `-` or `.` and the extension (`bundle.min_606de02d69b065c5.css`, `c24-0_5a2b385ce345aa09.json`,
+/// `main.46CA542C4A9D85BA.js`).
+fn content_hashed(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or("");
+    let Some(dot) = name.rfind('.') else { return false };
+    let stem = &name[..dot];
+    let hash = stem.rsplit(|c| c == '_' || c == '-' || c == '.').next().unwrap_or("");
+    hash.len() >= 8 && hash.len() < stem.len() && hash.chars().all(|c| c.is_ascii_hexdigit())
+}
+
 async fn version_header(mut res: axum::response::Response) -> axum::response::Response {
     if let Ok(v) = axum::http::HeaderValue::from_str(version::version()) {
         res.headers_mut().insert("x-boards-version", v);
     }
     res
+}
+
+#[cfg(test)]
+mod client_cache_tests {
+    use super::content_hashed;
+
+    #[test]
+    fn hashed_names_only() {
+        assert!(content_hashed("/s/css/bundle.min_606de02d69b065c57278f77c2b243cf7.css"));
+        assert!(content_hashed("/s/icons/lucide/c24-0_5a2b385ce345aa09.json"));
+        assert!(content_hashed("/s/app/main.46CA542C4A9D85BA00107A1EBC1590C7.js"));
+        assert!(!content_hashed("/js/main.js"));
+        assert!(!content_hashed("/s/icons/lucide/index.json"));
+        assert!(!content_hashed("/"));
+        assert!(!content_hashed("/sw.js"));
+        assert!(!content_hashed("/s/fonts/agrandir-regular.woff2"));
+        assert!(!content_hashed("/deadbeefcafe.js"));
+    }
 }
