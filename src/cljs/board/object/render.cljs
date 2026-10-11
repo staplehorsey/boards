@@ -1328,23 +1328,11 @@
           widest (js/Math.ceil (reduce max 0 (map :width lines)))
           {:keys [top bottom] :or {top 0 bottom 0}} (content-padding object)
           room-h (- height (* 2 (text-inset-vertical object)) top bottom)
-          text-h (layout/lines-height lines)
           more-w (max 0 (- widest (:width box)))
-          more-h (max 0 (- text-h room-h))
-          ;; A diamond's text box and inset grow with it (a quarter of its size): it grows
-          ;; to the smallest size whose box holds the text, as the original's does (a
-          ;; diamond of 192 grows to 240 for five lines, 120 high).
-          diamond? (= :diamond (get-in object [:data :shape-type]))
-          fit (fn [from fits?] (or (some #(when (fits? %) %) (range from (+ (* 3 from) 400))) from))
-          w' (if (and diamond? (pos? more-w))
-               (fit (+ width more-w) #(>= (- % (* 2 (js/Math.round (/ % 4)))) widest))
-               (+ width more-w))
-          h' (if (and diamond? (pos? more-h))
-               (fit (+ height more-h) #(>= (- % (* 2 (js/Math.round (/ % 4))) top bottom) text-h))
-               (+ height more-h))]
+          more-h (max 0 (- (layout/lines-height lines) room-h))]
       (if (and (zero? more-w) (zero? more-h))
         object
-        (assoc-in object [:data :rect] (assoc r :width w' :height h'))))))
+        (assoc-in object [:data :rect] (assoc r :width (+ width more-w) :height (+ height more-h)))))))
 
 ;; ---------------------------------------------------------------------------
 ;; Dividers (lines)

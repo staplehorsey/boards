@@ -238,7 +238,7 @@ fn base(o: &Value, ctx: &mut Ctx, kind: &str, object_type: &str, w: f64, h: f64)
 }
 
 /// The sizes new shapes take. Original: Tsf.
-pub(crate) fn shape_size(shape: &str) -> (f64, f64) {
+fn shape_size(shape: &str) -> (f64, f64) {
     match shape {
         "left-brace" => (240.0, 168.0),
         "trapezoid" => (240.0, 96.0),
@@ -862,28 +862,6 @@ async fn make_connector(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState) -
             return Err(ApiError::BadRequest(format!("a connector needs {key}: an object id or ref, or {{x, y}}")));
         }
     }
-    // A route a layout gave it (agent_layout::Route, from flowchart_create): where it
-    // leaves and meets its objects, its runs pinned around the other shapes, its label's place.
-    if let Some(r) = o.get("_route").filter(|r| r.is_object()) {
-        for (i, (rel_key, pos_key, k)) in [(":from-rel", ":from-pos", "from_rel"), (":to-rel", ":to-pos", "to_rel")].into_iter().enumerate() {
-            if let (Some((_, rect, _)), Some(rel)) = (&ends[i], r[k].as_array()) {
-                let (rx, ry) = (rel[0].as_f64().unwrap_or(0.5), rel[1].as_f64().unwrap_or(0.5));
-                d[rel_key] = json!({ ":rx": rx, ":ry": ry });
-                pos[i] = (rect.0 + rx * rect.2, rect.1 + ry * rect.3);
-                d[pos_key] = json!({ ":x": pos[i].0, ":y": pos[i].1 });
-            }
-        }
-        if let Some(runs) = r["runs"].as_array() {
-            d[":edges"] = json!(runs.iter().filter_map(|run| {
-                let (a, v) = (run[0].as_str()?, run[1].as_f64()?);
-                Some(if a == "x" { json!({ ":x": v }) } else { json!({ ":y": v }) })
-            }).collect::<Vec<_>>());
-            d[":connector-type"] = json!(":elbow");
-        }
-        if let Some(at) = r["label_at"].as_f64() {
-            d[":text-anchor"] = json!({ ":rel": at });
-        }
-    }
     // The client routes the line; the rect is where its ends are.
     let (x0, y0) = (pos[0].0.min(pos[1].0), pos[0].1.min(pos[1].1));
     d[":rect"] = rect_json(x0, y0, (pos[0].0 - pos[1].0).abs(), (pos[0].1 - pos[1].1).abs());
@@ -1057,36 +1035,24 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
         }
         "shape" => {
             let shape = shape_name(str_of(o, "shape").unwrap_or("rect"))?;
-            let content = object_content(o)?;
-            // Sized to its text as the client sizes it (agent_text): the size it is drawn at.
-            let font = crate::agent_text::font_size_of(None);
-            let (w, h) = crate::agent_text::fit_shape(&shape, &text_of(&content), font, num(o, "width"), num(o, "height"), shape_size(&shape));
+            let (w, h) = shape_size(&shape);
             let mut d = base(o, ctx, &kind, "shape", w, h);
-            d[":rect"][":width"] = json!(w);
-            d[":rect"][":height"] = json!(h);
             d[":shape-type"] = json!(kw(&shape));
-            d[":content"] = content;
+            d[":content"] = object_content(o)?;
             let mut style = json!({ ":color": color_of(o, if shape == "left-brace" { "silver" } else { "white" }), ":deco": kw(str_of(o, "deco").unwrap_or("outline")) });
             if shape == "triangle" {
                 style[":vertical-align"] = json!(":bottom");
             }
             d[":style"] = style;
-            // What the client grows it from as its text changes: the width it was given (or
-            // widened to), the height it was given (or its default).
-            d[":ideal-size"] = json!({ ":width": w, ":height": num(o, "height").unwrap_or(shape_size(&shape).1).min(h) });
+            d[":ideal-size"] = json!({ ":width": w, ":height": h });
             d[":hitboxes"] = Value::Null;
             d[":ref-item-deps"] = Value::Null;
             out.push(Made { id: Uuid::new_v4(), data: d });
         }
         "text" => {
-            let content = object_content(o)?;
-            // As wide as its widest line (autosized), as the client draws it.
-            let (w, h) = crate::agent_text::text_object_size(&text_of(&content), 18.0);
-            let mut d = base(o, ctx, &kind, "text", w, h);
-            d[":rect"][":width"] = json!(w);
-            d[":rect"][":height"] = json!(h);
+            let mut d = base(o, ctx, &kind, "text", 0.0, 24.0);
             d[":autosize"] = json!(true);
-            d[":content"] = content;
+            d[":content"] = object_content(o)?;
             d[":style"] = json!({ ":color": color_of(o, "default"), ":text-align": kw(str_of(o, "align").unwrap_or("left")) });
             d[":hitboxes"] = Value::Null;
             d[":ref-item-deps"] = Value::Null;
@@ -1140,7 +1106,6 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
             for c in o["children"].as_array().cloned().unwrap_or_default() {
                 cy = make_mind_nodes(&c, ctx, root_id, &root_copy, 1, &mut used, (x + 300.0, cy), &mut out)?;
             }
-            lay_out_mindmap(&mut out, x, y, layout == ":vertical");
         }
         "sequence_diagram" => out.push(make_sequence_diagram(o, ctx)?),
         "mindmap_node" => {
@@ -1274,27 +1239,6 @@ pub async fn build(o: &Value, ctx: &mut Ctx, st: &crate::state::AppState, user: 
         }
     }
     Ok(out)
-}
-
-/// Places the mind map nodes of `out` (the root first) as the client lays them
-/// out (agent_layout::mindmap), sized to their text: the rects the server
-/// keeps are the ones drawn. The client still lays the map out when it loads
-/// it (:needs-relayout?).
-fn lay_out_mindmap(out: &mut [Made], x: f64, y: f64, vertical: bool) {
-    let index: HashMap<Uuid, usize> = out.iter().enumerate().map(|(i, m)| (m.id, i)).collect();
-    let nodes: Vec<crate::agent_layout::MNode> = out
-        .iter()
-        .map(|m| {
-            let level = m.data[":level"].as_i64().unwrap_or(0);
-            let (w, h) = crate::agent_text::mindmap_node_size(&text_of(&m.data[":content"]), level);
-            let parent = m.data[":parent-object-id"].as_str().and_then(|p| Uuid::parse_str(p).ok()).and_then(|p| index.get(&p).copied());
-            crate::agent_layout::MNode { parent, w, h, level, before: false }
-        })
-        .collect();
-    let rects = crate::agent_layout::mindmap(&nodes, x, y, vertical);
-    for (m, r) in out.iter_mut().zip(rects) {
-        m.data[":rect"] = rect_json(r.x.round(), r.y.round(), r.w, r.h);
-    }
 }
 
 /// What the editor adds to an object once it has text (editor.core.views.input

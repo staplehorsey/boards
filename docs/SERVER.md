@@ -621,8 +621,7 @@ created, last-used}]}`, `installations.remove {installation-id}`.
 
 - **Diagrams from text** (`agent_mermaid.rs`, the original's agent tools):
   `flowchart_create` (Mermaid flowchart: shapes by brackets, labeled links,
-  subgraphs as sections, laid out in layers by `agent_layout::layered`; one
-  connected graph per call),
+  subgraphs as sections, laid out in layers; one connected graph per call),
   `sequence_diagram_create` (Mermaid `sequenceDiagram`; `actor` sets the
   person icon), `mindmap_create` (an indented outline).
 - **Sequence diagrams, read and edited** (`agent_sequence.rs`, the original's
@@ -695,56 +694,10 @@ created, last-used}]}`, `installations.remove {installation-id}`.
     text (`text`, `color`, `pos` for sliders). Tables are drawn in the app.
   - `ref` names an object so later ones in the call can point at it
     (`from`, `to`, `parent`, `stack`). The answer lists the ids and
-    the refs, each object's `box` and a `layout_report` (below).
+    the refs.
   - `update_objects` changes position, size, text, color, shape, a
     connector's ends, a link's url, a crop, the frame holding an object, or
-    any data key through `patch`; it answers the boxes and the report too.
-- **Layout** (`agent_text.rs`, `agent_layout.rs`, `agent_arrange.rs`): what an
-  agent makes is the size it is drawn at, and the agent is told where it is.
-  - Text is measured as the client measures it: the board font's advances and
-    kerning, taken from the client's canvas by `scripts/text-metrics.mjs` into
-    `server/src/text_metrics.json`, words in 1/64px steps, lines broken as
-    `board.text.layout` breaks them. A shape is sized to its text (widened to a
-    few lines when no width is given, a diamond to its quarter insets, its
-    `:ideal-size` what the client grows it from), a text to its lines, a mind
-    map's nodes to their text and placed as `board.mindmap.layout` places them
-    (again when a node is moved or branches are added). A section made without
-    a size around objects made in it fits them.
-  - `layout_report` (`add_objects`, `update_objects`, `layout_objects`, and the
-    whole board's in `get_board`): `overlaps`, `connectors_through_objects`,
-    `label_collisions`, `text_overflow` (text out of a round outline, a title
-    wider than its section), `out_of_section`, each naming the objects, with
-    `ok` and a hint. `get_board` also answers the board's `bounds` and its
-    `regions` (sections, connected diagrams, mind maps, loose objects, each
-    with its box) and a connector's line and label `box`. Geometry is what the
-    client drew and wrote back; for what no client has drawn yet, the measured
-    sizes and a connector's route estimated from its ends and pinned runs.
-  - `layout_objects {board_id, mode, ids?, rows?, direction?, columns?, gap?,
-    within?, x?, y?}`: `graph` lays shapes and the connectors between them out
-    in layers (dagre/ELK style: cycles broken, longest-path layers, each label a
-    node of its own in the band between layers, barycenter ordering, isotonic
-    placement) and routes every connector orthogonally through its bands and
-    lanes as pinned elbow runs (`:edges` without `:c`, as a person pins them),
-    its label on its own stretch (`:text-anchor {:rel}`); `rows`, `grid`,
-    `row`, `column` place objects with even gaps (a text first in a row heads
-    it); `within` puts them in a section fitted around them; `tidy` lays out
-    each connected group and mind map where it is and moves what still
-    overlaps. Moved objects lose their `:gfx`, so clients draw them again.
-  - The instructions (`initialize`) and the in-app agent's prompt carry the same
-    short guide (`agent_layout::GUIDE`): sizes, spacing, use the layout tools
-    for connected shapes and grids, fix what the report lists.
-  - Clients settle what they didn't lay out (`board.state.sync/render-unrendered`,
-    the relayout pass): objects that came without `:gfx` are rendered until
-    their size holds, mind maps laid out, then connectors routed against them
-    (and drawn ones at objects that moved), and the result written back by a
-    client that may write, so the next reader gets what was drawn. A diff
-    merged over a newer version that has no drawing doesn't bring an older
-    drawing back (`items::write`), nor does a client's merge keep one.
-  - `tests/server/agent-layout-eval.mjs` scores the same diagram tasks done
-    naively, naively then fixed from the report, and with the tools
-    (overlaps, label collisions, text overflow, connectors through objects,
-    near-miss alignment, objects out of their section, unsettled objects, and
-    stored or estimated geometry against what is drawn).
+    any data key through `patch`.
 - **Docs:** `create_doc`, `get_doc`, `update_doc` (title, blocks replaced or
   appended with `append: true`): a `:page` file with its block map.
 - **Comments:** `add_comment` (on an `object_id`, at a point `x`, `y`, or a
