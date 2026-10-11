@@ -59,11 +59,10 @@ pub const DENIED: &str = "Cancelled by user.";
 
 /// The fixed part of the agent's instructions: the same for every chat, so
 /// it is cached with the tools (prompt caching).
-pub const INSTRUCTIONS: &str = "You are the Boards agent, an assistant inside a whiteboard app. People ask you about their boards and to \
+pub const INSTRUCTIONS: &str = concat!("You are the Boards agent, an assistant inside a whiteboard app. People ask you about their boards and to \
      change them: add stickies, shapes, text, mind maps, flowcharts, sequence diagrams, cards and more, tidy a \
      board, summarize it, or answer questions about what is on it. Use the tools to read before you edit, and to \
-     make the changes asked for; do not claim a change you did not make. Be brief and plain; no headings. \
-     Coordinates are board pixels.";
+     make the changes asked for; do not claim a change you did not make. Be brief and plain; no headings. ", crate::layout_guide!());
 
 /// The part of the system prompt that names where the person is: after the
 /// cached instructions, as it differs between chats.

@@ -82,29 +82,76 @@
   ;; from what the server sent.)
   (-> (did-sync-board-items db board-id
                             (filter #(= :object (:item-type %)) (vals (get-in db [:items board-id :woc :items]))))
-      (dissoc :sync/write-back)))
+      ;; (What booting lays out is written as any local change.)
+      (dissoc :sync/write-back :sync/relaid)))
 
 ;; ---------------------------------------------------------------------------
 ;; Objects from the server
 
 (defn- rendered? [object] (some? (or (get-in object [:data :gfx]) (get-in object [:data :rgfx]))))
 
+(defn- connector? [object] (= :connector (get-in object [:data :object-type])))
+
+(defn- try-render [object ctx]
+  (try (render/render-object object ctx)
+       (catch :default e (js/console.warn "Could not render object" e) object)))
+
+(defn- same-rect? [a b]
+  (let [ra (get-in a [:data :rect]) rb (get-in b [:data :rect])]
+    (every? #(< (js/Math.abs (- (or (get ra %) 0) (or (get rb %) 0))) 0.5) [:x :y :width :height])))
+
+(defn- settled-render
+  "`object` rendered again and again until its rect stops changing (at most
+  `n` times): a shape grows to its text once a render, and a diamond's text
+  box grows with it, so one render can leave its text overflowing. Original:
+  XTe, which renders a shape's text up to 6 times until its size holds."
+  [object ctx n]
+  (loop [o (try-render object ctx) n n]
+    (let [again (try-render o ctx)]
+      (if (or (<= n 0) (same-rect? o again)) again (recur again (dec n))))))
+
 (defn render-unrendered
-  "Renders the objects of `board-id` that came without :gfx (e.g. written by
-  an agent), so the canvas can draw them."
+  "Renders the objects of `board-id` that came without :gfx (written by an
+  agent, or by another app), as the client lays out what it makes itself, so
+  they are drawn as if made here, without anyone touching them (the
+  relayout pass):
+  1. the objects other than connectors, each rendered until its size holds
+     (`settled-render`: shapes grown to their text);
+  2. the hooks: mind maps laid out from their nodes' sizes (board.mindmap.layout);
+  3. the connectors routed against the objects as they are now: those that
+     came, and the drawn ones attached to an object that moved or grew here;
+     twice, the second time cutting their lines around each other's labels.
+  What the pass changed is marked to be written back (:sync/relaid), so the
+  server, and what an agent reads back, has the geometry drawn here (by one
+  of the clients that have the board open: items.realtime.state)."
   [db board-id]
-  (let [pending (remove #(or (:deleted %) (rendered? %) (not= :object (:item-type %)))
-                        (vals (get-in db [:items board-id :woc :items])))]
+  (let [objects (vals (get-in db [:items board-id :woc :items]))
+        pending (remove #(or (:deleted %) (rendered? %) (not= :object (:item-type %))) objects)]
     (if (empty? pending)
       db
-      (let [ctx (placeholder/render-context db board-id)]
-        (-> (reduce (fn [db object]
-                      (let [object (try (render/render-object object ctx)
-                                        (catch :default e (js/console.warn "Could not render object" e) object))]
-                        (items/upsert-item db object)))
-                    db pending)
+      (let [object-at #(get-in % [:items board-id :woc :items %2])
+            {connectors true others false} (group-by connector? pending)
+            ctx (placeholder/render-context db board-id)
+            db (reduce (fn [db object] (items/upsert-item db (settled-render object ctx 6))) db others)
             ;; Hooks: a mind map an agent wrote is laid out (board.mindmap.layout).
-            (as-> db (hooks/apply-hooks db ::did-render-unrendered board-id pending)))))))
+            db (hooks/apply-hooks db ::did-render-unrendered board-id pending)
+            moved (set (keep (fn [o] (let [now (object-at db (:item-id o))]
+                                       (when (and now (not (same-rect? o now))) (:item-id o))))
+                             (remove connector? objects)))
+            pending-ids (set (map :item-id pending))
+            attached (filter #(and (connector? %) (not (:deleted %)) (rendered? %) (not (pending-ids (:item-id %)))
+                                   (or (moved (get-in % [:data :from-id])) (moved (get-in % [:data :to-id]))))
+                             objects)
+            routed (concat (map :item-id connectors) (map :item-id attached))
+            route-all (fn [db]
+                        (let [ctx (placeholder/render-context db board-id)]
+                          (reduce (fn [db id] (items/upsert-item db (try-render (object-at db id) ctx))) db routed)))
+            db (-> db route-all route-all)
+            ;; Rendered here from the server's version: the drawn ones that weren't
+            ;; in the batch go into the render copy here (the rest go in with it).
+            db (reduce (fn [db {:keys [item-id]}] (transient/upsert db (object-at db item-id))) db attached)]
+        (update db :sync/relaid (fnil into #{})
+                (concat pending-ids (map :item-id attached) moved))))))
 
 (defn tables-of
   "The board tables (:fresh-table objects) that the table items `items`
