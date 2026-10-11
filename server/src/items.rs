@@ -480,6 +480,18 @@ pub(crate) async fn apply(
                 text = crate::transit::set_top(&text, ":user-id", serde_json::Value::String(format!("~u{author}")))
                     .ok_or_else(|| ApiError::BadRequest("a comment's data is a map".into()))?;
             }
+            // A drawing made from an older version than the one stored, which has none (the
+            // server took it away: an agent changed the object, and clients draw it again), is
+            // stale: it isn't brought back over the newer version.
+            if *stag > base && it.item_type == "object" {
+                let had = crate::transit::decode(data);
+                if had.get(":gfx").is_none() {
+                    let now = crate::transit::decode(&text);
+                    if now.get(":gfx").is_some() || now.get(":rgfx").is_some() {
+                        text = crate::transit::remove_top(&text, &[":gfx", ":rgfx"]).unwrap_or(text);
+                    }
+                }
+            }
             it.title = crate::diff::title_of(&text);
             it.data = text;
             if *stag > base {
