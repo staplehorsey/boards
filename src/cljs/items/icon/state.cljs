@@ -11,11 +11,33 @@
   [:silver :blue :whimsy-blue :dark-purple :purple :green :dark-green :brown :pale-red :red :orange :yellow])
 
 (defn default-color
-  "The icon color an item has by default. Original: $Sa (items.icon.model)."
+  "The icon color an item has by default. Original: $Sa (items.icon.model), a file's
+  from its file type's meta (Sqj: a board's dark purple, a doc's blue)."
   [item]
   (case (:item-type item)
-    :file (if (= :board (get-in item [:data :file-type])) :dark-purple :silver)
+    :file (case (get-in item [:data :file-type]) :board :dark-purple :page :blue :silver)
     :silver))
+
+(defn default-icon-name
+  "The icon an item shows while it has none of its own. Original: YSa
+  (items.icon.model/default-icon-name), a file's from its file type's meta
+  (:icon-name: a board's wx-boards-board-v3, a doc's wx-boards-doc-v3). The wx-*
+  names are the original's app artwork, which the icon index maps to Lucide icons
+  (tools/icons/original-names.json)."
+  [item]
+  (case (:item-type item)
+    :file (case (get-in item [:data :file-type]) :board "wx-boards-board-v3" :page "wx-boards-doc-v3" "file-text")
+    :section "lock"
+    :trash "wx-trash"
+    :multipage "wx-boards-folder-tabbed"
+    :folder "wx-boards-folder"
+    :task "todo"
+    nil))
+
+(defn icon-name
+  "The icon an item shows: its own, else its type's. Original: $W.Ao."
+  [item]
+  (or (get-in item [:data :icon-name]) (default-icon-name item)))
 
 (defn item-color
   "Original: $W.Co."

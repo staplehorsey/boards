@@ -7,6 +7,7 @@
             [app.api :as api]
             [app.transit :as transit]
             [board.comment.state :as comments]
+            [board.state.geometry :as geometry]
             [board.input.state]
             [board.multiplayer.state]
             [items.model :as model]
@@ -317,6 +318,12 @@
                                       :attachment (some-> (get-in o [:data :attachment]) (update :state name) (update :attachment-id str) clj->js)
                                       :crop (some-> (get-in o [:data :crop]) clj->js)
                                       :rect (clj->js (get-in o [:data :rect]))}))))
+             ;; What the client computed for each object of the open board (rects, text
+             ;; rects, connector paths and labels), and the objects a touch would change.
+             :geometry (fn [] (let [db @flow/app-db]
+                                (clj->js (geometry/geometry db (:items.state.select/selected-item-id db)))))
+             :unsettled (fn [] (let [db @flow/app-db]
+                                 (clj->js (geometry/unsettled db (:items.state.select/selected-item-id db)))))
              :comments (fn []
                          (let [db @flow/app-db
                                board-id (:items.state.select/selected-item-id db)]

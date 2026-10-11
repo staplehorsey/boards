@@ -247,7 +247,7 @@
   [item-id]
   (let [active? (not (false? (:active? (react/use-context pane-views/pane-context))))
         item (<sub ::items/item item-id)
-        icon-name (when (and active? item) (meta/default-icon-name item))
+        icon-name (when (and active? item) (meta/icon-name item))
         color (when item (items.icon.state/item-color item))
         ;; (An icon the library hasn't loaded, or doesn't have, shows nothing: the page's own stays.)
         svg (when icon-name

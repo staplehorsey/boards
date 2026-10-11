@@ -6,6 +6,7 @@
   dWd (keyboard) with the appearance defaults PVd (main.js:230364-230880, 455324),
   and the icon glyph hXd ($W.hU) the pickers' users show picked icons with."
   (:require [clojure.string :as str]
+            [common.elevated :as elevated]
             [common.fancy-input :refer [fancy-input]]
             [common.icon :refer [icon]]
             [common.tooltip :refer [tooltip]]
@@ -392,14 +393,21 @@
 ;; ---------------------------------------------------------------------------
 ;; The glyph of a picked icon
 
+(defn- glyph*
+  [{:keys [icon-name size color class style elevated?] :or {size 16}}]
+  (let [elevated? (if (some? elevated?) elevated? (elevated/elevated?))
+        {css-color :color fill :fill}
+        (if color (state/color-style color elevated?) {:fill "currentColor"})
+        fill (if (and (nil? css-color) (keyword? color)) (theme/csscol theme/default-theme color) fill)]
+    (<sub ::state/rendered icon-name {:size size :deco :fill :color fill :class class
+                                      :style (cond-> style css-color (assoc :color css-color))})))
+
 (defn glyph
   "The icon `icon-name` as an <svg> (nothing while its partition loads or when there is no
   such icon). {:icon-name :size :color :class :style :elevated?}: `color` is an item palette
-  color (a keyword) or a CSS color. Original: hXd."
-  [{:keys [icon-name size color class style elevated?] :or {size 16}}]
+  color (a keyword) or a CSS color, drawn in its -elevated variant on an elevated surface
+  (the sidebar, menus) unless `elevated?` says otherwise. Original: hXd (its `elevated?`
+  defaults to the elevated context, $W.lP)."
+  [{:keys [icon-name] :as props}]
   (when icon-name
-    (let [{css-color :color fill :fill}
-          (if color (state/color-style color elevated?) {:fill "currentColor"})
-          fill (if (and (nil? css-color) (keyword? color)) (theme/csscol theme/default-theme color) fill)]
-      (<sub ::state/rendered icon-name {:size size :deco :fill :color fill :class class
-                                        :style (cond-> style css-color (assoc :color css-color))}))))
+    [:f> glyph* props]))

@@ -270,7 +270,8 @@
         page (<sub :items.state/item item-id)]
     (into [:div {:class (css :display :flex :flex-direction :column :flex 1 :min-width 0 :position :relative)}
            [chrome parent page]]
-          [(into [:div {:class (css :display :flex :flex 1 :position :relative :min-height 0)}] children)])))
+          ;; z-index 0, as the original's: the page (a board's toolbar) stays under the chrome's popups.
+          [(into [:div {:class (css :display :flex :flex 1 :position :relative :min-height 0 :z-index 0)}] children)])))
 
 ;; A tabbed folder without pages.
 (defmethod content/content* :multipage [item _]

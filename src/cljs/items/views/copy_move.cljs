@@ -173,7 +173,7 @@
               :on-click (fn [e] (action item workspace e))
               :item-id (:item-id item)
               :icon* item-icon
-              :icon-props {:icon-name (meta/default-icon-name item) :color (meta/icon-color item)}
+              :icon-props {:icon-name (meta/icon-name item) :color (meta/icon-color item)}
               :empty? (<sub ::no-subparents? (:item-id item) parent-filter))
    [children workspace item opts]])
 
