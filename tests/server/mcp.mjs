@@ -211,6 +211,22 @@ await run('mcp', async browser => {
     assert.ok(listed.some(i => i.id === docId && i.type === 'doc'));
   });
 
+  await step('a long doc made by the agent opens: its sort keys past 9 stay strings', async () => {
+    // Each character of a block is a node under a sort key, and the keys step up by character code:
+    // past a few hundred they start with ':' (after '9'), which was written as a keyword, and the
+    // app could no longer open the workspace ("Cannot compare :4/srv1/ to 6k/srv1/").
+    const long = 'The quick brown fox jumps over the lazy dog. '.repeat(40);
+    const paragraphs = Array.from({length: 40}, (_, i) => `Paragraph ${i}`);
+    const id = (await tool('create_doc', {workspace_id: workspaceId, title: 'Long notes', blocks: [long, ...paragraphs]})).id;
+    const doc = await tool('get_doc', {doc_id: id});
+    assert.equal(doc.blocks[1].text, long);
+    assert.equal(doc.blocks.length, 1 + 1 + paragraphs.length + 1);
+    await page.reload();
+    await page.waitForFunction(() => window.__boards?.connected(), null, {timeout: 30000});
+    assert.deepEqual(errors, [], 'the app opens with the long doc in the workspace');
+    assert.equal(await page.locator('text=Could not open your boards').count(), 0);
+  });
+
   await step('a tabbed folder, a copy and a template', async () => {
     const tabbed = await tool('create_folder', {workspace_id: workspaceId, title: 'Tabs', tabbed: true});
     const items = await tool('list_items', {workspace_id: workspaceId});

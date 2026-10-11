@@ -157,8 +157,16 @@ fn is_uuid(s: &str) -> bool {
     s.len() == 36 && uuid::Uuid::parse_str(s).is_ok()
 }
 
+/// Whether `s` (`:` and more, as `decode` gives keywords) is a keyword. A sort key (an item's or a
+/// block's `:idx`, a doc node's key) may start with `:` too (the original's keys step characters up
+/// by their codes, so `9` is followed by `:`), and always ends with its site suffix (`/srv1/`,
+/// `/P3l=/`), a `/` that no keyword ends with: such a string stays a string.
+pub fn is_keyword(s: &str) -> bool {
+    s.len() > 1 && s.starts_with(':') && !s.ends_with('/')
+}
+
 fn encode_str(s: &str, uuids: bool) -> Value {
-    if let Some(k) = s.strip_prefix(':') {
+    if let Some(k) = s.strip_prefix(':').filter(|_| is_keyword(s)) {
         Value::String(format!("~:{k}"))
     } else if uuids && is_uuid(s) {
         Value::String(format!("~u{s}"))
@@ -198,6 +206,29 @@ pub fn encode_value(v: &Value, uuids: bool) -> Value {
         }
         other => other.clone(),
     }
+}
+
+/// `text` with any sort key that was written as a keyword (`"~:4/srv1/"`, before `is_keyword`)
+/// written as the string it is; None when there is none. A client can't compare such a key with
+/// the others ("Cannot compare :4/srv1/ to 6k/srv1/").
+pub fn repair_keyword_keys(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    let mut found = false;
+    while let Some(at) = text[i..].find("\"~:") {
+        let start = i + at + 1;
+        let Some(len) = text[start..].find('"') else { break };
+        if len > 3 && bytes[start + len - 1] == b'/' {
+            found = true;
+            break;
+        }
+        i = start + len;
+    }
+    if !found {
+        return None;
+    }
+    let fixed = encode(&decode(text));
+    (fixed != text).then_some(fixed)
 }
 
 pub fn encode(v: &Value) -> String {
@@ -358,6 +389,17 @@ mod tests {
         assert_eq!(remap_str("/assets/22222222-2222-4222-8222-222222222222.thumbnail", &map), format!("/assets/{new}.thumbnail"));
         // Not inside a longer hex run.
         assert_eq!(remap_str("a22222222-2222-4222-8222-222222222222", &map), "a22222222-2222-4222-8222-222222222222");
+    }
+
+    #[test]
+    fn sort_keys_stay_strings() {
+        // A sort key starting with ':' is a string, not a keyword; real keywords are unchanged.
+        assert_eq!(encode(&json!({":idx": ":4/srv1/", ":tag": ":p"})), r#"["^ ","~:idx",":4/srv1/","~:tag","~:p"]"#);
+        assert_eq!(decode(r#"["^ ","~:idx",":4/srv1/"]"#)[":idx"], json!(":4/srv1/"));
+        // Stored as a keyword (before the fix): repaired to a string, and nothing else changes.
+        let bad = r#"["^ ","~:idx","~:4/srv1/","~:tag","~:p"]"#;
+        assert_eq!(repair_keyword_keys(bad).as_deref(), Some(r#"["^ ","~:idx",":4/srv1/","~:tag","~:p"]"#));
+        assert_eq!(repair_keyword_keys(r#"["^ ","~:idx","6k/srv1/","~:tag","~:p"]"#), None);
     }
 
     #[test]
