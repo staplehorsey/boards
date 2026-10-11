@@ -14,18 +14,25 @@
   - the jitter buffer: `delay` is the time between samples (their median
     while moving) plus how late samples have come (the 90th percentile of
     arrival - t - off), within [30, 400] ms;
-  - between samples: a cubic Hermite spline with Catmull-Rom tangents
-    (the samples' times as its parameter), so curves stay curves;
-  - after the last sample, when the next is late: dead reckoning, the last
-    velocity carried on and damped (it comes to rest within ~100 ms);
-  - corrections: when a sample arrives, the jump it would make (from the
-    prediction, or from a change of the clock or the buffer) is kept as an
-    offset that fades out over ~60 ms instead of being drawn at once; only
-    a real jump (the pointer leaving the board and coming back, or a leap of more
+  - the playhead: what is drawn is the path at `play`, a sender time that
+    runs at the local clock's pace and is steered, not set, towards its
+    due time (`t` - `off` - `delay` = now): a little faster when behind, a
+    little slower when ahead, so a change of the clock or the buffer bends the
+    pace instead of moving what is drawn. It never runs past the newest
+    sample: when the next is late it slows into the last one and waits there,
+    and catches up once it comes. Nothing is guessed past what was sent, so
+    nothing is drawn where the sender never was, and nothing springs back
+    (a guess carried on past a stop and taken back is a rubber band);
+  - between samples: a monotone cubic Hermite spline (Fritsch–Butland
+    tangents, the samples' times as its parameter): curves stay curves, and
+    between two samples each coordinate stays between theirs, so a stop or a
+    corner is never rounded outward;
+  - corrections: a sample that changes the curve under the playhead (its
+    tangent there) is kept as an offset that fades out over ~40 ms; a real
+    jump (the pointer leaving the board and coming back, or a leap of more
     than `snap-distance`) is drawn as one;
-  - a sender sends only what changes: when no sample follows for a while
-    (twice the time between samples), it has stopped, and the prediction
-    eases back to its last sample.
+  - a sender sends only what changes: the playhead stops at the last sample
+    until the next.
 
   A track is one connection's one kind of motion: its pointer (:pos), the
   delta of the objects it moves (:move), its view (:view, for following).
@@ -39,15 +46,26 @@
 (def ^:private window 60)
 (def ^:private min-delay 30)
 (def ^:private max-delay 400)
-(def ^:private settle-ms 60)
-(def ^:private extrapolate-ms 60)
+(def ^:private settle-ms 40)
+(def ^:private catch-up-ms
+  "The playhead's pace is 1 + (how far behind it is) / this: 60 ms behind runs
+  30% fast, so a change of the buffer is taken up within a few hundred ms."
+  200)
+(def ^:private jump-ms
+  "Further behind than this (a pause, a hidden tab), the playhead jumps to its time."
+  250)
+(def ^:private arrive-ms
+  "Within this of the newest sample, the playhead slows into it (exponentially)."
+  12)
 (def snap-distance
   "A correction larger than this (board units) is drawn as a jump."
   1200)
 (def ^:private still-ms
-  "A track silent this long (or four times the time between samples) was still:
-  it stayed where it was until a sample-time before its next sample."
-  250)
+  "A track silent this long (or three times the time between samples) was still:
+  it stayed where it was until a sample-time before its next sample. (A sender
+  sends while it moves, every frame or every tick: a longer silence is a pause,
+  and a pause drawn as slow motion creeps off before the hand did.)"
+  60)
 
 (defonce ^:private clocks (js/Map.))
 (defonce ^:private tracks (js/Map.))
@@ -56,7 +74,7 @@
 
 (defn- clock [connection]
   (or (.get clocks connection)
-      (let [c #js {:offs #js [] :excess #js [] :dts #js [] :gap 50 :lastT nil :off nil :delay 80}]
+      (let [c #js {:offs #js [] :excess #js [] :dts #js [] :gap 50 :lastT nil :off nil :delay 80 :play nil :playAt nil}]
         (.set clocks connection c)
         c)))
 
@@ -108,57 +126,82 @@
     (set! (.-delay c) (-> (+ (.-gap c) (percentile (.-excess c) 0.9) 8)
                           (max min-delay) (min max-delay)))))
 
-(defn- sender-time
-  "The sender's time drawn now (local `at`)."
+(defn- due
+  "The sender time due to be drawn at local `at`."
   [^js c at]
   (- at (.-off c) (.-delay c)))
+
+(defn- sender-time
+  "The sender's time drawn at local `at`: the playhead, moved on to `at`.
+  Asked again for an earlier `at`, it answers where it is (it never goes back)."
+  [^js c at]
+  (let [target (due c at)
+        newest (.-lastT c)
+        play (.-play c)]
+    (cond
+      (nil? play) (do (set! (.-play c) (min target newest)) (set! (.-playAt c) at))
+      (> at (.-playAt c))
+      (let [dt (- at (.-playAt c))
+            behind (- target play)
+            next (if (> behind jump-ms)
+                   target
+                   (let [pace (-> (+ 1 (/ behind catch-up-ms)) (max 0.25) (min 1.75))
+                         room (max 0 (- newest play))]
+                     ;; (Never past its time when behind: after a frame-less while, it lands on it.)
+                     (cond-> (+ play (min (* dt pace) (* room (- 1 (js/Math.exp (- (/ dt arrive-ms)))))))
+                       (>= behind 0) (min target))))]
+        ;; (Within half a millisecond of the newest sample, it is there.)
+        (set! (.-play c) (max play (if (< (- newest next) 0.5) newest (min next newest))))
+        (set! (.-playAt c) at)))
+    (.-play c)))
 
 ;; ---------------------------------------------------------------------------
 ;; Tracks
 
 (defn- key-of [connection kind] (str connection "|" (name kind)))
 
+(defn- slope [[ta va] [tb vb] k] (if (> tb ta) (/ (- (nth vb k) (nth va k)) (- tb ta)) 0))
+
+(defn- tangent
+  "Fritsch–Butland: the slope at sample i of `s` along coordinate k, 0 at a turn
+  (so nothing is drawn past a sample), the one-sided slope at the ends."
+  [^js s i k]
+  (let [n (.-length s)
+        before (when (pos? i) (slope (aget s (dec i)) (aget s i) k))
+        after (when (< (inc i) n) (slope (aget s i) (aget s (inc i)) k))]
+    (cond
+      (nil? before) (or after 0)
+      (nil? after) before
+      (or (zero? before) (zero? after) (neg? (* before after))) 0
+      :else (let [h0 (- (first (aget s i)) (first (aget s (dec i))))
+                  h1 (- (first (aget s (inc i))) (first (aget s i)))
+                  w1 (+ (* 2 h1) h0) w2 (+ h1 (* 2 h0))]
+              (/ (+ w1 w2) (+ (/ w1 before) (/ w2 after)))))))
+
 (defn- hermite
   "Position at time `t` between samples i and i+1 of `s` ([[t v]…])."
   [^js s i t]
   (let [[t1 v1] (aget s i)
         [t2 v2] (aget s (inc i))
-        [t0 v0] (if (pos? i) (aget s (dec i)) [t1 v1])
-        [t3 v3] (if (< (+ i 2) (.-length s)) (aget s (+ i 2)) [t2 v2])
         h (- t2 t1)
         u (if (pos? h) (/ (- t t1) h) 1)
         u2 (* u u) u3 (* u2 u)
         h00 (+ (* 2 u3) (* -3 u2) 1) h10 (+ u3 (* -2 u2) u)
-        h01 (+ (* -2 u3) (* 3 u2)) h11 (- u3 u2)
-        tangent (fn [pa pb ta tb] (if (> tb ta) (* h (/ (- pb pa) (- tb ta))) 0))]
+        h01 (+ (* -2 u3) (* 3 u2)) h11 (- u3 u2)]
     (mapv (fn [k]
-            (let [m1 (tangent (nth v0 k) (nth v2 k) t0 t2)
-                  m2 (tangent (nth v1 k) (nth v3 k) t1 t3)]
-              (+ (* h00 (nth v1 k)) (* h10 m1) (* h01 (nth v2 k)) (* h11 m2))))
+            (+ (* h00 (nth v1 k)) (* h10 h (tangent s i k))
+               (* h01 (nth v2 k)) (* h11 h (tangent s (inc i) k))))
           (range (count v1)))))
 
 (defn- evaluate
-  "A track's position at sender time `t`, without the correction."
+  "A track's position at sender time `t`, without the correction: the first
+  sample before it, the last after it."
   [^js tr t]
   (let [s (.-samples tr) n (.-length s)]
     (cond
       (zero? n) nil
       (<= t (first (aget s 0))) (second (aget s 0))
-      (>= t (first (aget s (dec n))))
-      ;; Late: the last velocity, damped (dead reckoning).
-      (let [[tl vl] (aget s (dec n))]
-        (if (and (> n 1) (not (.-ended tr)))
-          (let [[tp vp] (aget s (- n 2))
-                dt (- tl tp)
-                ahead (- t tl)
-                ;; Long after the next sample was due, it most likely stopped there: back to it.
-                stale (+ 40 (* 2 (.-gap (.-clock tr))))
-                back (max 0 (- 1 (/ (max 0 (- ahead stale)) 150)))
-                reach (* back extrapolate-ms (- 1 (js/Math.exp (- (/ ahead extrapolate-ms)))))]
-            (if (and (pos? dt) (< dt 250))
-              (mapv (fn [a b] (+ b (* (/ (- b a) dt) reach))) vp vl)
-              vl))
-          vl))
+      (>= t (first (aget s (dec n)))) (second (aget s (dec n)))
       :else
       (let [i (loop [i (- n 2)] (if (and (pos? i) (< t (first (aget s i)))) (recur (dec i)) i))]
         (hermite s i t)))))
@@ -178,6 +221,16 @@
           (mapv (fn [x e] (+ x (* e f))) p err))
         p))))
 
+(defn- skip-idle!
+  "The playhead waited at the newest sample (nothing more had come), and a
+  sample after a silence came: the wait is not owed. It moves on to where the
+  new motion starts (`from`, sender time) or its due time, whichever is first,
+  rather than playing the pause back."
+  [^js c waiting? from at]
+  (when waiting?
+    (set! (.-play c) (max (.-play c) (min from (due c at))))
+    (set! (.-playAt c) at)))
+
 (defn push!
   "Sample `v` (a vector of numbers) of `connection`'s `kind`, stamped `t` by
   its sender (nil: when it arrived), arrived at `at`."
@@ -191,13 +244,16 @@
                      tr))
         s (.-samples tr)
         n (.-length s)
-        last-t (when (pos? n) (first (aget s (dec n))))]
+        last-t (when (pos? n) (first (aget s (dec n))))
+        ;; (Whether the playhead had played all there was, on every track of this clock.)
+        waiting? (and (.-play c) (.-lastT c) (do (sender-time c at) (>= (.-play c) (.-lastT c))))]
     (cond
       ;; Out of order (an older frame): dropped.
       (and last-t (<= t last-t)) nil
       ;; A fresh start (the pointer came back, another move): nothing to glide from.
       (or (.-ended tr) (zero? n))
       (do (heard! c t at)
+          (skip-idle! c waiting? t at)
           (set! (.-samples tr) #js [[t v]])
           (set! (.-ended tr) false)
           (set! (.-err tr) nil))
@@ -206,8 +262,9 @@
             gap (.-gap c)]
         (heard! c t at)
         ;; After a silence, the motion starts from where it rested, a sample-time before.
-        (when (> (- t last-t) (max still-ms (* 4 gap)))
-          (.push s [(- t gap) (second (aget s (dec n)))]))
+        (when (> (- t last-t) (max still-ms (* 3 gap)))
+          (.push s [(- t gap) (second (aget s (dec n)))])
+          (skip-idle! c waiting? (- t gap) at))
         (.push s [t v])
         ;; Only what is still to be drawn, and a little before it, is kept.
         (let [keep-from (- (sender-time c at) 500)]
@@ -223,14 +280,7 @@
   buffered still plays out, then it holds its last value."
   [connection kind]
   (when-let [^js tr (.get tracks (key-of connection kind))]
-    (let [at (now)
-          before (shown tr at)]
-      (set! (.-ended tr) true)
-      ;; A prediction past the last sample is given back smoothly too.
-      (let [after (evaluate tr (sender-time (.-clock tr) at))]
-        (when (and before after (< 0.01 (distance before after) snap-distance))
-          (set! (.-err tr) (mapv - before after))
-          (set! (.-errAt tr) at))))))
+    (set! (.-ended tr) true)))
 
 (defn forget!
   "`connection` is gone: its tracks and its clock with it."
@@ -257,13 +307,13 @@
 
 (defn moving?
   "Whether `connection`'s `kind` still changes on screen at local time `at`:
-  samples still to play, a prediction running, or a correction fading."
+  samples still to play, or a correction fading."
   ([connection kind] (moving? connection kind (now)))
   ([connection kind at]
    (when-let [^js tr (.get tracks (key-of connection kind))]
      (let [s (.-samples tr) n (.-length s)]
        (and (pos? n)
-            (or (< (sender-time (.-clock tr) at) (+ (first (aget s (dec n))) (if (.-ended tr) 0 (+ 190 (* 2 (.-gap (.-clock tr)))))))
+            (or (< (sender-time (.-clock tr) at) (first (aget s (dec n))))
                 (and (.-err tr) (< (- at (.-errAt tr)) (* 5 settle-ms)))))))))
 
 (defn delay-of

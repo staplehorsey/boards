@@ -200,18 +200,39 @@ after it is handled anyway.
 Presence is also applied off the render path: a message's motion goes into
 its tracks as it comes; who is there, what they select and so on is queued
 and applied once a frame by the frame loop (one event for all the messages of
-a frame), not as an event per message. A sample is drawn
-at `t + off + delay` local time. Tracks per connection: `:pos` (the pointer),
-`:move` (the delta of the objects it drags), `:view` (for following). A
-track's value at a time is the Hermite spline through its samples; past the
-last one, the last velocity carried on and damped (60 ms), easing back to the
-last sample once the next is long overdue (the sender sends only changes: it
-has stopped). When a sample arrives, the jump it would cause is kept as an
-offset that fades out over 60 ms; only a jump over 1,200 board units, or a
-pointer that left the board coming back, is drawn as one; after a silence
-(the sender was still), the motion starts from where it rested. Frames run
-(`requestAnimationFrame`) only while something still moves; an idle board
-draws nothing.
+a frame), not as an event per message. A sample is
+due at `t + off + delay` local time. Tracks per connection: `:pos` (the pointer),
+`:move` (the delta of the objects it drags), `:view` (for following).
+
+What is drawn is each track's path at the connection's **playhead**, a sender
+time with physics of its own rather than a formula of the clock:
+
+- it runs at the local clock's pace, steered towards its due time: pace = 1 +
+  (how far behind) / 200 ms, within 0.25–1.75. A change of `off` or `delay`
+  bends the pace for a moment; it never moves what is drawn;
+- it never runs past the newest sample. When the next is late it slows into
+  the last one (exponentially, 12 ms) and waits there, then catches up once
+  it comes. Nothing is guessed: nothing is drawn where the sender never was;
+- a wait that ends in a sample after a silence (the sender was still: no
+  sample for 60 ms or three sample-times) is not owed: the playhead moves on
+  to where the new motion starts instead of playing the pause back. Further
+  than 250 ms behind (a hidden tab), it jumps to its time.
+
+Between samples, the path is a monotone cubic Hermite spline (Fritsch–Butland
+tangents; zero at a turn, one-sided at the ends): curves stay curves, and
+between two samples each coordinate stays between theirs, so a stop or a
+corner is never rounded outward. A sample that changes the curve under the
+playhead (its tangent there) is kept as an offset that fades over 40 ms; only
+a jump over 1,200 board units, or a pointer that left the board coming back,
+is drawn as one. Frames run (`requestAnimationFrame`) only while something
+still moves; an idle board draws nothing.
+
+Until round 3, past the last sample the last velocity was carried on (dead
+reckoning, 60 ms) and eased back once the next was overdue, and the spline
+had Catmull-Rom tangents. A hand moves in strokes that stop, and a sender
+sends nothing once still, so every stop was drawn past where it stopped and
+then pulled back, and a corner overshot outward. People saw a rubber band
+(round 3, below).
 
 ### Drawing (`board.multiplayer.views`, `board.multiplayer.moves`)
 
@@ -389,3 +410,37 @@ presence as the client now sends it), interleaved, two runs each, load average
 
 The latencies move within the runs' own spread on this machine; the room is
 far over `SMALL_ROOM`, so it ticks as before.
+
+## Round 3: no rubber band
+
+People watching a drag said it looked elastic: it overshot nearly every time,
+as if moved on a rubber band. The measurements so far drove smooth loops that
+never stop, so they could not see it. `parity/perf/realtime.mjs --motion
+strokes` (now its default) moves the mouse as a hand does, in strokes:
+reaches with the minimum-jerk profile of human pointing (Flash & Hogan), pauses
+of 120–500 ms, and flicks that stop dead. Two measures were added: **off**,
+how far the drawn position strays off the path the true one took (within
+±400 ms; p95/max), and **back**, frames that move back against the path's
+direction. Unit tests in `smooth_test.cljs` (stop, slow stop, pause, stall,
+corner, resume after a pause) failed before and pass now.
+
+Strokes, a watcher through the board's public link and a member, before → after
+(`parity/perf/realtime.mjs --profiles lan,50,150 --roles member,visitor`):
+
+| link | role | cursor off p95/max px | cursor err mean/p95 | cursor back | drag off p95/max px | drag err p95 | drag back | drop settle ms |
+|---|---|---|---|---|---|---|---|---|
+| lan | member | 11.2/96.4 → 0.7/3.7 | 4.5/17.3 → 2.2/8.1 | 2 → 0 | 29.8/71.5 → 2/8.4 | 47.6 → 20.7 | 6 → 3 | 234 → 0 |
+| lan | visitor | 13.1/96.3 → 0.8/3.7 | 5.3/18.5 → 2.3/8.8 | 2 → 0 | 28.2/71.2 → 3/8.1 | 42.6 → 14.6 | 7 → 0 | 309 → 0 |
+| 50 | member | 14.7/41.4 → 0.7/3.5 | 4/16.6 → 2.2/9.2 | 2 → 0 | 44.5/71.5 → 2.4/10.5 | 45.8 → 18.6 | 5 → 3 | 265 → 0 |
+| 50 | visitor | 14.7/41.3 → 0.8/3.2 | 4.3/17.5 → 2.2/8.7 | 1 → 0 | 42.3/81.6 → 2.6/11.8 | 48.8 → 12.6 | 9 → 3 | 280 → 0 |
+| 150 | member | 12.6/47.6 → 0.8/3 | 4.5/17.9 → 2.8/9.8 | 2 → 0 | 28.8/50 → 1.6/9.3 | 36.9 → 20 | 6 → 2 | 300 → 41 |
+| 150 | visitor | 12.3/45.1 → 0.8/1.2 | 5.1/20.9 → 2.7/9.3 | 1 → 1 | 22.4/31.6 → 2.6/8 | 115.8 → 18.1 | 5 → 2 | 447 → 154 |
+
+The lag is the same (the buffer is). On the smooth loops (`--motion sine`) it is
+as good or better on a LAN (cursor off max 26.6 → 0.8, err p95 13.2 → 6.2); on
+the 150 ms link with its bursts, a burst is now drawn as a brief wait and a
+catch-up (cursor jerk 6.2 → 8–9) where it was a guess and a spring back. The
+drag's "stall" share reads higher with strokes (4–9%, was 1–2%), but that
+count compares with the editor's own record of the note, which moves in steps
+(12 px in a frame, then none); before, the drawn note never stood still
+because it was overshooting and coming back.

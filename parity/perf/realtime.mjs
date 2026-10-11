@@ -26,6 +26,10 @@
 //   which the drawn position didn't (frozen frames);
 // - tele: teleports, frames in which the drawn position jumped more than
 //   max(24 px, 3x the fastest the true path went within 150 ms, over the frame);
+// - off: how far the drawn position strays off the path the true one took around then
+//   (within 400 ms of t - d), p95 and max: an overshoot past a stop or a corner;
+// - back: frames in which the drawn position went back against the true path's direction by
+//   more than half a pixel (springing back);
 // - jerk: the RMS of the second difference of the drawn position per frame
 //   (px/frame²; the true path's own is given as `jerk0`);
 // - after the drop: how far the note strays from where it lands (`drop.max`)
@@ -185,8 +189,35 @@ async function waitFor(fn, ms = 20000, what = 'condition') {
 // ---------------------------------------------------------------------------
 // The paths (screen points of the editor's 1300x860 window)
 
-const cursorPath = t => ({x: 650 + 260 * Math.sin(t * 2 * Math.PI / 2.4), y: 470 + 170 * Math.sin(t * 2 * Math.PI / 1.6)});
-const dragPath = (start, t) => ({x: start.x + 300 * Math.sin(t * 2 * Math.PI / 3), y: start.y + 120 * (1 - Math.cos(t * 2 * Math.PI / 2))});
+// `--motion sine`: smooth loops that never stop. `--motion strokes` (the default): how a hand
+// moves a mouse, in strokes: reaches with the minimum-jerk profile of human pointing (Flash &
+// Hogan: x0 + (x1 - x0)(10τ³ - 15τ⁴ + 6τ⁵), at rest at both ends), pauses between them, and
+// flicks that stop dead (at speed, then still). Stops are where a playback that guesses ahead
+// overshoots and springs back.
+const MOTION = opt('motion', 'strokes');
+const minJerk = u => u * u * u * (10 - 15 * u + 6 * u * u);
+// [dx, dy, ms, kind] from the previous point; kind: 'reach', 'flick' (constant speed, dead stop), 'hold'.
+const STROKES = [[220, 0, 380, 'reach'], [0, 0, 250, 'hold'], [-60, 140, 300, 'reach'], [0, 0, 120, 'hold'],
+  [-260, -40, 260, 'flick'], [0, 0, 400, 'hold'], [120, -150, 450, 'reach'], [40, 10, 180, 'reach'], [0, 0, 200, 'hold'],
+  [-180, 60, 200, 'flick'], [0, 0, 300, 'hold'], [180, 80, 350, 'reach'], [0, 0, 500, 'hold']];
+function strokes(t, scale = 1) {
+  const total = STROKES.reduce((a, s) => a + s[2], 0);
+  let ms = (t * 1000) % total, x = 0, y = 0;
+  for (const [dx, dy, d, kind] of STROKES) {
+    if (ms < d) {
+      const f = kind === 'reach' ? minJerk(ms / d) : kind === 'flick' ? ms / d : 0;
+      return {x: x + dx * scale * f, y: y + dy * scale * f};
+    }
+    ms -= d; x += dx * scale; y += dy * scale;
+  }
+  return {x, y};
+}
+const cursorPath = MOTION === 'sine'
+  ? t => ({x: 650 + 260 * Math.sin(t * 2 * Math.PI / 2.4), y: 470 + 170 * Math.sin(t * 2 * Math.PI / 1.6)})
+  : t => { const p = strokes(t); return {x: 600 + p.x, y: 430 + p.y}; };
+const dragPath = MOTION === 'sine'
+  ? (start, t) => ({x: start.x + 300 * Math.sin(t * 2 * Math.PI / 3), y: start.y + 120 * (1 - Math.cos(t * 2 * Math.PI / 2))})
+  : (start, t) => { const p = strokes(t, 0.9); return {x: start.x + p.x, y: start.y + p.y}; };
 
 // Moves the editor's mouse along `fn` (seconds → screen point) at 60 events a
 // second for `seconds`, through CDP without waiting for each event (awaiting
@@ -235,6 +266,22 @@ function fastest(truth, t) {
   return v;
 }
 
+// How far `p` is from the true path between t - 400 and t + 400 ms (its polyline).
+function offPath(truth, t, p) {
+  let best = Infinity, prev = null;
+  for (const [tt, q] of truth) {
+    if (tt < t - 400) { prev = q; continue; }
+    if (tt > t + 400) break;
+    if (prev) {
+      const dx = q[0] - prev[0], dy = q[1] - prev[1], l2 = dx * dx + dy * dy;
+      const f = l2 ? Math.max(0, Math.min(1, ((p[0] - prev[0]) * dx + (p[1] - prev[1]) * dy) / l2)) : 0;
+      best = Math.min(best, Math.hypot(p[0] - prev[0] - f * dx, p[1] - prev[1] - f * dy));
+    } else best = Math.min(best, dist(p, q));
+    prev = q;
+  }
+  return best === Infinity ? 0 : best;
+}
+
 // truth, drawn: [[t, [x, y]]]
 function score(truth, drawn) {
   if (drawn.length < 10 || truth.length < 10) return null;
@@ -265,8 +312,22 @@ function score(truth, drawn) {
     }
     if (i >= 2) { const z = drawn[i - 2][1]; acc.push(Math.hypot(b[0] - 2 * a[0] + z[0], b[1] - 2 * a[1] + z[1])); }
   }
+  const offs = [];
+  let back = 0;
+  for (let i = 0; i < drawn.length; i++) {
+    const [t, p] = drawn[i];
+    offs.push(offPath(truth, t - best.d, p));
+    if (i > 0) {
+      const a = drawn[i - 1][1], q0 = at(truth, drawn[i - 1][0] - best.d - 60), q1 = at(truth, t - best.d + 60);
+      if (q0 && q1) {
+        const dir = [q1[0] - q0[0], q1[1] - q0[1]], len = Math.hypot(...dir);
+        if (len > 1 && ((p[0] - a[0]) * dir[0] + (p[1] - a[1]) * dir[1]) / len < -0.5) back++;
+      }
+    }
+  }
   const secs = (drawn[drawn.length - 1][0] - drawn[0][0]) / 1000;
   return {lag: best.d, err: r1(best.e), err95: r1(pct(best.es, 0.95)), ups: r1(changes / secs), stall: r1(100 * stall / (moving || 1)),
+          off95: r1(pct(offs, 0.95)), off: r1(Math.max(0, ...offs)), back,
           tele, jerk: r1(Math.sqrt(mean(acc.map(a => a * a)))), jerk0: r1(Math.sqrt(mean(acc0.map(a => a * a)))), frames: drawn.length};
 }
 
@@ -427,7 +488,7 @@ if (args.includes('--rescore')) {
   for (const f of fs.readdirSync(dir).filter(f => f.startsWith(`${LABEL}-`)).sort()) {
     const d = JSON.parse(fs.readFileSync(path.join(dir, f)));
     const truthObj = d.truthObj.filter(([t]) => t <= d.tUp);
-    const s = (x) => x ? `lag ${x.lag} err ${x.err}/${x.err95} upd/s ${x.ups} stall ${x.stall}% tele ${x.tele} jerk ${x.jerk} (${x.jerk0})` : 'n/a';
+    const s = (x) => x ? `lag ${x.lag} err ${x.err}/${x.err95} upd/s ${x.ups} stall ${x.stall}% off ${x.off95}/${x.off} back ${x.back} tele ${x.tele} jerk ${x.jerk} (${x.jerk0})` : 'n/a';
     const landed = d.truthObj.length ? d.truthObj[d.truthObj.length - 1][1] : null;
     const drop = dropScore(d.drawnObj, d.truthObj, landed, d.tUp, (score(truthObj, d.drawnObj.filter(([t]) => t <= d.tUp + 200)) || {lag: 0}).lag);
     console.log(f.replace('.json', '').padEnd(24), `cursor: ${s(score(d.truthCursor, d.drawnCursor))}`);
@@ -444,7 +505,7 @@ for (const key of profiles) {
   console.log(`editor: frames p50 ${r.editor.frameP50} p95 ${r.editor.frameP95} max ${r.editor.frameMax} ms; out ${r.editor.outBps} B/s (${r.editor.framesOutPerSec} frames/s), in ${r.editor.inBps} B/s`);
   for (const [name, w] of Object.entries(r)) {
     if (name === 'editor') continue;
-    const f = s => s ? `lag ${s.lag} err ${s.err}/${s.err95} upd/s ${s.ups} stall ${s.stall}% tele ${s.tele} jerk ${s.jerk} (${s.jerk0})` : 'n/a';
+    const f = s => s ? `lag ${s.lag} err ${s.err}/${s.err95} upd/s ${s.ups} stall ${s.stall}% off ${s.off95}/${s.off} back ${s.back} tele ${s.tele} jerk ${s.jerk} (${s.jerk0})` : 'n/a';
     console.log(`${w.role.padEnd(8)} cursor: ${f(w.cursor)}`);
     console.log(`${''.padEnd(8)} drag:   ${f(w.drag)}`);
     console.log(`${''.padEnd(8)} drop:   ${w.drop ? `max ${w.drop.max} settle ${w.drop.settle} ms tele ${w.drop.tele}` : 'n/a'}; in ${w.inBps} B/s (${w.framesInPerSec} frames/s), out ${w.outBps} B/s; buffer ${w.buffer ? `${w.buffer.delay} ms (gap ${w.buffer.gap}, late p50 ${w.buffer.late50} p90 ${w.buffer.late90})` : 'none'}`);
