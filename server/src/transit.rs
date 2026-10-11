@@ -208,29 +208,6 @@ pub fn encode_value(v: &Value, uuids: bool) -> Value {
     }
 }
 
-/// `text` with any sort key that was written as a keyword (`"~:4/srv1/"`, before `is_keyword`)
-/// written as the string it is; None when there is none. A client can't compare such a key with
-/// the others ("Cannot compare :4/srv1/ to 6k/srv1/").
-pub fn repair_keyword_keys(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    let mut found = false;
-    while let Some(at) = text[i..].find("\"~:") {
-        let start = i + at + 1;
-        let Some(len) = text[start..].find('"') else { break };
-        if len > 3 && bytes[start + len - 1] == b'/' {
-            found = true;
-            break;
-        }
-        i = start + len;
-    }
-    if !found {
-        return None;
-    }
-    let fixed = encode(&decode(text));
-    (fixed != text).then_some(fixed)
-}
-
 pub fn encode(v: &Value) -> String {
     encode_value(v, true).to_string()
 }
@@ -396,10 +373,6 @@ mod tests {
         // A sort key starting with ':' is a string, not a keyword; real keywords are unchanged.
         assert_eq!(encode(&json!({":idx": ":4/srv1/", ":tag": ":p"})), r#"["^ ","~:idx",":4/srv1/","~:tag","~:p"]"#);
         assert_eq!(decode(r#"["^ ","~:idx",":4/srv1/"]"#)[":idx"], json!(":4/srv1/"));
-        // Stored as a keyword (before the fix): repaired to a string, and nothing else changes.
-        let bad = r#"["^ ","~:idx","~:4/srv1/","~:tag","~:p"]"#;
-        assert_eq!(repair_keyword_keys(bad).as_deref(), Some(r#"["^ ","~:idx",":4/srv1/","~:tag","~:p"]"#));
-        assert_eq!(repair_keyword_keys(r#"["^ ","~:idx","6k/srv1/","~:tag","~:p"]"#), None);
     }
 
     #[test]

@@ -48,7 +48,6 @@ mod people;
 mod platform;
 mod private_sections;
 mod portability;
-mod repair;
 mod reports;
 mod requests;
 mod sharing;
@@ -191,7 +190,6 @@ async fn main() -> anyhow::Result<()> {
     accounts::configure_client_ip(&config.trusted_proxies, config.dev_auth);
     let db = sqlx::postgres::PgPoolOptions::new().max_connections(config.database_pool_size).connect(&config.database_url).await?;
     sqlx::migrate!("./migrations").run(&db).await?;
-    repair::run(&db).await?;
     let http = reqwest::Client::new();
     // Zitadel may still be starting: retry setting up the login app.
     for attempt in 1..=30 {
