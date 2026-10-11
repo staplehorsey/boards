@@ -72,8 +72,10 @@ await run('remote moves', async browser => {
     console.log('connector after', after.filter(p => p !== 'nil').join('|').slice(0, 160));
   });
 
-  // A move that comes only with the items (here a keyboard nudge, which shares no move):
-  // the other side eases the object there rather than jumping.
+  // A move that comes only with the items (here a keyboard nudge, which shares no move: the
+  // original's C9e/a5c/B9e tell others only with :broadcast?, which a nudge doesn't pass):
+  // the other side eases the object there rather than jumping. (Shared, the nudge's start and
+  // its one step came some 20 ms apart and were played back within a frame or two.)
   await step('a remote nudge eases into place', async () => {
     await mcp('add_objects', {board_id: boardId, objects: [{type: 'sticky', x: 300, y: 450, text: 'Nudge'}]});
     const note = await waitFor(async () => (await objects(alice.page)).find(o => o.text === 'Nudge'), {message: 'the note'});
@@ -82,11 +84,13 @@ await run('remote moves', async browser => {
     await alice.page.mouse.click(x + width / 2, y + height / 2 + 48);
     await bob.page.evaluate(([board, id]) => {
       const c = $CLJS.cljs.core, kw = (n, ns) => c.keyword(ns, n);
-      window.__nudge = [];
+      window.__nudge = []; window.__nudgeMoves = 0;
       const frame = () => {
-        const o = c.get_in(c.deref($CLJS.uni.flow.app_db), c.vector(kw('objects', 'board.object.state.transient'), c.uuid(board), c.uuid(id)));
+        const db = c.deref($CLJS.uni.flow.app_db);
+        const o = c.get_in(db, c.vector(kw('objects', 'board.object.state.transient'), c.uuid(board), c.uuid(id)));
         const r = o && c.get_in(o, c.vector(kw('data'), kw('rect')));
         if (r) window.__nudge.push(c.get(r, kw('x')));
+        if (c.seq(c.get(db, kw('moves', 'board.multiplayer.moves')))) window.__nudgeMoves++;
         if (window.__nudge.length < 1000) requestAnimationFrame(frame);
       };
       requestAnimationFrame(frame);
@@ -97,6 +101,7 @@ await run('remote moves', async browser => {
     const xs = await bob.page.evaluate(() => window.__nudge);
     const between = xs.filter(v => v > x + 0.5 && v < to - 0.5);
     console.log(`nudged ${x} → ${to}; Bob drew ${between.length} frames between`);
+    assert.equal(await bob.page.evaluate(() => window.__nudgeMoves), 0, 'a nudge is not shared as a move');
     assert.ok(between.length >= 2, 'drawn on its way, not jumped');
     assert.equal(xs[xs.length - 1], to, 'and rests where it is saved');
   });

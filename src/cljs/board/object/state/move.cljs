@@ -62,9 +62,13 @@
   point `start-pos` (the bounds' corner when nil).
   Children of moving objects (a group's) move with them, and so do
   connectors between moving objects (c5c).
-  Collaborators are told which objects move (MWc).
+  With `broadcast?` (a move by the pointer), collaborators are told which
+  objects move, and then how far (MWc, OWc, PWc); a keyboard nudge isn't
+  shared, the others see it with the items (and ease it there,
+  board.multiplayer.moves): shared, its start and its one step came a frame
+  apart, and were drawn as a jump.
   Many objects (over 100) move as sprites only, a fast move (f5c)."
-  [db {:keys [file-id]} ids & {:keys [start-pos]}]
+  [db {:keys [file-id]} ids & {:keys [start-pos broadcast?]}]
   (let [top (into {} (for [id ids
                            :let [o (render-object db file-id id)]
                            :when (and o (not (locked? o)))]
@@ -87,6 +91,7 @@
                                             :selected-ids (set (keys top))
                                             :direct-ids (set (keys top))
                                             :with-pointer? with-pointer?
+                                            :broadcast? (boolean broadcast?)
                                             :fast? (> (count objects) moving/fast-move-threshold)
                                             :start-objects objects
                                             :start-bounds bounds
@@ -94,8 +99,8 @@
                                             :pos-offset {:x (- (:x bounds) (:x start-pos)) :y (- (:y bounds) (:y start-pos))}
                                             :delta {:x 0 :y 0}}
                                            db moving/on-movement-started)]
-        (-> (moving/set-fast-move db (with-attached-connectors db m))
-            (mp/move-start! (keys top) start-pos))))))
+        (cond-> (moving/set-fast-move db (with-attached-connectors db m))
+          broadcast? (mp/move-start! (keys top) start-pos))))))
 
 (flow/reg-event ::will-move-objects will-move-objects)
 
@@ -160,9 +165,8 @@
                     snapped)
           delta {:x (- (:x snapped) (:x start-bounds)) :y (- (:y snapped) (:y start-bounds))}
           [m db] (moving/apply-to-moving (assoc m :delta delta) db moving/on-movement-updated)]
-      (-> (place db m)
-          (moving/set-fast-move m)
-          (mp/move-update! delta)))
+      (cond-> (-> (place db m) (moving/set-fast-move m))
+        (:broadcast? m) (mp/move-update! delta)))
     db))
 
 (flow/reg-event ::move-moving-objects move-moving-objects)
@@ -224,9 +228,11 @@
   "Saves the moved objects, each as its type moves it (E4c); they join the
   objects they now lie in (the pointer, at `pointer-pos`, picks the frame);
   then the directly moved ones' types act on them (QQm).
-  Collaborators are told the move ended (PWc)."
+  Collaborators are told a shared move ended (PWc)."
   [db vk & {:keys [pointer-pos]}]
-  (mp/move-end! (finish-move-objects* db vk pointer-pos)))
+  (let [broadcast? (:broadcast? (moving db))]
+    (cond-> (finish-move-objects* db vk pointer-pos)
+      broadcast? mp/move-end!)))
 
 (flow/reg-event ::finish-move-objects finish-move-objects)
 
