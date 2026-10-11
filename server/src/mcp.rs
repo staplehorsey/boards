@@ -54,6 +54,7 @@ pub(crate) fn tools() -> Vec<Value> {
     all.extend(crate::agent_more::tools());
     all.extend(crate::agent_mermaid::tools());
     all.extend(crate::agent_sequence::tools());
+    all.extend(crate::agent_arrange::tools());
     all
 }
 
@@ -79,7 +80,7 @@ pub async fn handle(State(st): State<AppState>, user: Option<CurrentUser>, Json(
             "protocolVersion": PROTOCOL,
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "boards", "version": env!("CARGO_PKG_VERSION") },
-            "instructions": "Boards: whiteboards in workspaces. Use list_workspaces, then list_items/get_board to find things; add_objects/update_objects/delete_objects edit boards (stickies, shapes, text, sections, frames, mind maps, sequence diagrams, connectors, links, stacks, cards, images, freehand strokes, wireframe components), create_doc/update_doc edit docs, add_comment/list_comments handle comments, voting_* run voting, share_item shares, save_as_template/create_from_template use templates. Coordinates are board pixels; y grows down. Give objects a `ref` to refer to them (connectors, parents) later in the same call."
+            "instructions": format!("Boards: whiteboards in workspaces. Use list_workspaces, then list_items/get_board to find things; add_objects/update_objects/delete_objects edit boards (stickies, shapes, text, sections, frames, mind maps, sequence diagrams, connectors, links, stacks, cards, images, freehand strokes, wireframe components), layout_objects lays them out, create_doc/update_doc edit docs, add_comment/list_comments handle comments, voting_* run voting, share_item shares, save_as_template/create_from_template use templates. Give objects a `ref` to refer to them (connectors, parents) later in the same call. {}", crate::agent_layout::GUIDE)
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools() })),
@@ -165,6 +166,9 @@ pub(crate) async fn call_tool(st: &AppState, user: &CurrentUser, name: &str, a: 
         return Ok(v);
     }
     if let Some(v) = crate::agent_more::call(st, user, name, a).await? {
+        return Ok(v);
+    }
+    if let Some(v) = crate::agent_arrange::call(st, user, name, a).await? {
         return Ok(v);
     }
     let db = &st.db;
