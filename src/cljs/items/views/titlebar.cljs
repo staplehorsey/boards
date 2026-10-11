@@ -329,12 +329,17 @@
 
 (defn- changeable-icon
   "The item icon; opens the icon picker, which a press outside it (or on the
-  icon again) or Escape closes. Original: VBe (its picker shown by kQ)."
-  [{:keys [hover-class class style item-id]} glyph]
+  icon again) or Escape closes. Original: VBe (its picker shown by kQ), which
+  starts the picker (lU) on the icon shown, filled, with the item's title as
+  its search."
+  [{:keys [hover-class class style item-id icon-name default-search]} glyph]
   (r/with-let [open? (r/atom false)
+               ;; The latest icon and title, for the command and the click.
+               props (atom nil)
                toggle! (fn [e]
-                         (when-not @open? (icon-views/reset-picker!))
+                         (when-not @open? (icon-views/reset-picker! @props))
                          (controls/show-popup! e open? icon-popup-id))]
+    (reset! props {:icon-name icon-name :default-search default-search})
     [hoverable {}
      [icon-box {:class (cx hover-class class) :style style}
       ;; The command "Change icon..." (HWm), available while the icon is.
@@ -352,11 +357,13 @@
   "Original: $Be/XBe."
   [{:keys [item enabled?] :or {enabled? true} :as props}]
   (let [enabled? (and enabled? (<sub :items.state.access/can-edit-icon? (:item-id item)))
-        glyph [item-icon-glyph (cond-> {:icon-name (get-in item [:data :icon-name])
+        icon-name (icon-state/icon-name item)
+        glyph [item-icon-glyph (cond-> {:icon-name icon-name
                                         :color (or (:color props) (icon-state/item-color item)) :padding 6}
                                  (:size props) (assoc :size (:size props)))]]
     (if enabled?
-      [changeable-icon {:item-id (:item-id item) :style (:style props)
+      [changeable-icon {:item-id (:item-id item) :style (:style props) :icon-name icon-name
+                        :default-search (some-> (model/item-label item) str/lower-case)
                         :hover-class [(css "&:hover" {:background-color (v :bg-button-secondary-hover)})]} glyph]
       [icon-box {:class (:class props) :style (:style props)} glyph])))
 

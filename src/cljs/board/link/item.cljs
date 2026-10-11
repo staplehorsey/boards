@@ -10,15 +10,9 @@
 
 (defn- path-of [item] (str "/" (model/item-slug item)))
 
-(defn- default-icon-name [item]
-  (case (:item-type item)
-    :file (if (= :board (get-in item [:data :file-type])) "wx-boards-board-v3" "file-text")
-    :multipage "wx-boards-folder-tabbed"
-    "wx-boards-folder"))
-
 (defn- common [item link-type]
   {:url (path-of item) :link-type link-type :title (model/item-label item)
-   :icon-name (or (get-in item [:data :icon-name]) (default-icon-name item))
+   :icon-name (icon/icon-name item)
    :color (icon/item-color item)})
 
 (defn link-data

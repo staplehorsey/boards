@@ -59,21 +59,32 @@
   [{:keys [item-id on-close on-icon on-color id] :as props}]
   (let [color (or (:color props) (<sub ::state/item-color item-id))]
     [elevated {}
+     ;; The original's medium menu box ($W.AQ: us-b714648c us-cb9d2777 us-795f0aa8 ... us-c54f19f1),
+     ;; absolute under the icon (top 32px), 354px high, without padding, and over the pane's
+     ;; content (z-index 800: the board's toolbar is under it).
      [:div {:id id :data-wc "select-icon-popup" :on-mouse-down #(.stopPropagation %)
-            :style {:position :absolute :left 0 :top "34px" :z-index 20 :width "366px" :height "354px" :overflow :hidden
-                    :border-radius "6px" :display :flex :flex-direction :column
-                    :background-color "var(--us-bg-menu-elevated-78ed26b8)" :color "var(--us-fg-base-elevated-88b39708)"
-                    :box-shadow "var(--us-shadow-strong-elevated-3fdf10a6)"}}
+            :class "us-b714648c us-cb9d2777 us-795f0aa8 us-29a0b051 us-65229611 us-7eaebaca us-ee7f8558 us-8d68781e us-c54f19f1"
+            :style {"--shortcut-bg-color" "var(--us-bg-shortcut-elevated-d8f0b109)"
+                    "--shortcut-color" "var(--us-fg-base-elevated-88b39708)"}}
       [kb/bindings {"esc" (fn [] (on-close) true)} :modal? true]
-      [:div {:style {:flex 1 :min-height 0}}
-       [icon-views/picker {:instance-id instance-id
-                           :appearance (appearance color)
-                           :on-select (fn [icon-name & _]
-                                        (if on-icon
-                                          (on-icon icon-name)
-                                          (flow/dispatch :items.state.ops/update-item item-id state/set-icon-name icon-name)))
-                           :on-cancel on-close
-                           :footer [colors-row item-id props]}]]]]))
+      [icon-views/picker {:instance-id instance-id
+                          :appearance (appearance color)
+                          :on-select (fn [icon-name & _]
+                                       (if on-icon
+                                         (on-icon icon-name)
+                                         (flow/dispatch :items.state.ops/update-item item-id state/set-icon-name icon-name)))
+                          :on-cancel on-close
+                          :footer [colors-row item-id props]}]]]))
 
-(defn reset-picker! []
-  (flow/dispatch-sync ::icon-state/reset-tool instance-id))
+(defn reset-picker!
+  "Starts the picker on the icon shown (`icon-name`, which becomes a recent icon, so the picker
+  has it to show), filled, with up to 6 recent icons and `default-search` (the item's title,
+  in lower case) searched, or no search when nothing matches it. Original: the lU of VBe's
+  click handler."
+  ([] (reset-picker! nil))
+  ([{:keys [icon-name default-search]}]
+   (flow/dispatch-sync ::icon-state/reset-tool instance-id
+                       :selected-icon-names (when icon-name [icon-name])
+                       :deco :fill
+                       :max-recent-icons 6
+                       :default-search default-search)))
