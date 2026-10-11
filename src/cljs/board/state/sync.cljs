@@ -100,6 +100,13 @@
   (let [ra (get-in a [:data :rect]) rb (get-in b [:data :rect])]
     (every? #(< (js/Math.abs (- (or (get ra %) 0) (or (get rb %) 0))) 0.5) [:x :y :width :height])))
 
+(defn- close-rect?
+  "Whether `a`'s rect and `b`'s differ by less than a pixel: the server's measures
+  of an object (agent_text) and the client's agree to that."
+  [a b]
+  (let [ra (get-in a [:data :rect]) rb (get-in b [:data :rect])]
+    (every? #(< (js/Math.abs (- (or (get ra %) 0) (or (get rb %) 0))) 1) [:x :y :width :height])))
+
 (defn- settled-render
   "`object` rendered again and again until its rect stops changing (at most
   `n` times): a shape grows to its text once a render, and a diamond's text
@@ -121,9 +128,10 @@
   3. the connectors routed against the objects as they are now: those that
      came, and the drawn ones attached to an object that moved or grew here;
      twice, the second time cutting their lines around each other's labels.
-  What the pass changed is marked to be written back (:sync/relaid), so the
-  server, and what an agent reads back, has the geometry drawn here (by one
-  of the clients that have the board open: items.realtime.state)."
+  What the pass found stale (a rect it changed, and the connectors at it) is
+  marked to be written back (:sync/relaid), so the server, and what an agent
+  reads back, has the geometry drawn here (by one of the clients that have the
+  board open: items.realtime.state); nothing else is written."
   [db board-id]
   (let [objects (vals (get-in db [:items board-id :woc :items]))
         pending (remove #(or (:deleted %) (rendered? %) (not= :object (:item-type %))) objects)]
@@ -150,8 +158,20 @@
             ;; Rendered here from the server's version: the drawn ones that weren't
             ;; in the batch go into the render copy here (the rest go in with it).
             db (reduce (fn [db {:keys [item-id]}] (transient/upsert db (object-at db item-id))) db attached)]
-        (update db :sync/relaid (fnil into #{})
-                (concat pending-ids (map :item-id attached) moved))))))
+        ;; Written back: only what was stale where it came from, the objects whose rect the
+        ;; pass changed (a shape grown to its text) and the connectors at them. An object that
+        ;; only lacked its drawing is drawn here and by each client that loads it, without a
+        ;; write of its own (a write would be a change in the board's history). Mind maps
+        ;; save their layout themselves (board.mindmap.layout).
+        (let [stale (set (filter (fn [id] (let [before (some #(when (= id (:item-id %)) %) objects)
+                                                now (object-at db id)]
+                                            (and (not= :mindmap (get-in now [:data :object-type]))
+                                                 (not (close-rect? before now)))))
+                                 moved))
+              at-stale (fn [c] (or (stale (get-in c [:data :from-id])) (stale (get-in c [:data :to-id]))))]
+          (cond-> db
+            (seq stale) (update :sync/relaid (fnil into #{})
+                                (concat stale (map :item-id (filter at-stale (concat connectors attached)))))))))))
 
 (defn tables-of
   "The board tables (:fresh-table objects) that the table items `items`
