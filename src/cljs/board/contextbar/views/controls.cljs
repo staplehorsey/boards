@@ -113,7 +113,7 @@
   "A context bar button. Original: UQ."
   [{:keys [aria-label disabled? tooltip shortcut active? icon-style subopts-color last? force-tooltip?
            width type icon data-wc on-click style omit-group-separator? in-group? class first?
-           with-subopts? raw-contents? tooltip-args label value]}
+           with-subopts? raw-contents? tooltip-args label value text]}
    & children]
   (let [separator? (and in-group? (not first?) (not omit-group-separator?))
         btn [:button {:class (cx "us-f24a24a4 us-7c5ecf85" (css :margin-right 0)
@@ -141,11 +141,12 @@
                       :on-click (when (and on-click (not disabled?))
                                   (fn [e] (prevent-default e) (on-click e)))}
              (cond
-               ;; A small title over the current value, for the menus that name what
-               ;; they set (State, Arrow).
-               label [:div {:class "us-96652fdc us-2bea69cc us-5e3da284 us-ec038fb5 us-095ad1d2 us-53606eab us-4c8942f4 us-687a0a88 us-44a0e978"}
-                      [:div {:class "us-198bc14e us-e1047899 us-b7c14dac us-013d0d63"} label]
-                      [:div {:class "us-3b9c3bea us-07b6637c us-3cab86ec us-bf33847e"} value]]
+               ;; Words, padded (:text), with a small title over them for the menus that name
+               ;; what they set (:label over :value: State, Arrow). Original: ttd.
+               (or label text)
+               [:div {:class "us-96652fdc us-2bea69cc us-5e3da284 us-ec038fb5 us-095ad1d2 us-53606eab us-4c8942f4 us-687a0a88 us-44a0e978"}
+                (when label [:div {:class "us-198bc14e us-e1047899 us-b7c14dac us-013d0d63"} label])
+                [:div {:class "us-3b9c3bea us-07b6637c us-3cab86ec us-bf33847e"} (if label value text)]]
                raw-contents? (into [:span {:class "us-e56d58ed"}] children)
                icon [symbol-icon {:icon icon
                                   :icon-class (cx (if active? (css :color (v :fg-on-color)) (css :color (v :fg-base-elevated)))

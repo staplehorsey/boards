@@ -52,17 +52,23 @@
              :on-mouse-enter cancel-close!
              :on-mouse-leave schedule-close!
              :style {:position :fixed :left x :top (- (:y rect) 8) :transform "translate(-50%, -100%)" :z-index 500}}
-       [c/popover {}
-        [:div {:class "us-095ad1d2 us-18c54492"}
+       ;; The editor's context bar (as the selection's formatting bar), a divider between the words.
+       [:menu {:role "menubar" :aria-label "Editor Context Bar"
+               :class "preserve-editor-focus us-6dcb5fee us-702cc24b us-3a0e0a1b us-095ad1d2 us-2f55575a us-faac27e1 us-4bff2973 us-a11a835d us-4cda0f7c us-2f32db7d"
+               :style {:margin 0}}
+        [:div {:class "us-095ad1d2 us-d568c145"}
          (if (empty? options)
-           [c/button {:disabled? true :in-group? true :first? true} "No suggestions"]
+           [c/button {:disabled? true :text "No suggestions"}]
            (into [:<>]
-                 (for [[i option] (map-indexed vector options)]
-                   ^{:key option}
-                   [c/button {:in-group? true :first? (zero? i) :tooltip "Replace" :shortcut [(inc i)]
-                              :on-click #(flow/dispatch :editor.spelling.hover-menu.state/replace-mistake
-                                                        vk editor-id block-id start end option)}
-                    option])))
+                 (for [[i option] (map-indexed vector options)
+                       el [(when (pos? i) ^{:key (str "divider-" i)} [c/divider])
+                           ;; (:text: the original's padded words, ttd.)
+                           ^{:key option}
+                           [c/button {:tooltip "Replace" :shortcut [(inc i)] :text option
+                                      :on-click #(flow/dispatch :editor.spelling.hover-menu.state/replace-mistake
+                                                                vk editor-id block-id start end option)}]]
+                       :when el]
+                   el)))
          [c/divider]
          [c/button {:icon :add-to-dictionary-20 :tooltip "Add to dictionary"
                     :on-click (fn [_]
