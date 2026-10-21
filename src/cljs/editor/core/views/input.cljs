@@ -89,6 +89,36 @@
      :blocks (into {} (comp (filter #(= :block (:item-type %))) (map (juxt :item-id :data))) live)
      :others (into {} (comp (remove #(= :block (:item-type %))) (map (juxt :item-id :data))) live)}))
 
+(def ^:private parent-pad
+  "The room a shape keeps below and right of an object in it that it grows around."
+  16)
+
+(defn- grow-parent-shape
+  "A shape that `o` (just saved, rendered) lies in grows to hold it when it
+  runs past the shape's bottom or right edge: a text typed into a shape whose
+  own text is its header. Beyond the original, where the text runs out of the
+  shape. Its size it was drawn at grows too, which its own text grows it from
+  (board.object.render/grown-to-text), or it would shrink back on its next
+  render."
+  [db file-id o]
+  (let [parent (some->> (get-in o [:data :parent-object-id]) (items/get-item db))
+        r (get-in o [:data :rect])
+        pr (get-in parent [:data :rect])]
+    (if (and parent (not (:deleted parent)) (= :shape (get-in parent [:data :object-type]))
+             (zero? (mod (get-in parent [:data :angle] 0) 360))
+             (every? number? (map r [:x :y :width :height]))
+             (every? number? (map pr [:x :y :width :height])))
+      (let [w (max (:width pr) (- (+ (:x r) (:width r) parent-pad) (:x pr)))
+            h (max (:height pr) (- (+ (:y r) (:height r) parent-pad) (:y pr)))]
+        (if (and (= w (:width pr)) (= h (:height pr)))
+          db
+          (let [ideal (get-in parent [:data :ideal-size])
+                parent (cond-> (update-in parent [:data :rect] assoc :width w :height h)
+                         (number? (:width ideal)) (update-in [:data :ideal-size :width] max w)
+                         (number? (:height ideal)) (update-in [:data :ideal-size :height] max h))]
+            (upd/update-object db (render/render-object parent (placeholder/render-context db file-id))))))
+      db)))
+
 (defn save-object
   "Saves the edited `o` (as the editor sees it), rendered; a doc page is
   saved as it is."
@@ -105,11 +135,11 @@
     (let [user-id (flow/sub db :account.state.user/user-id)
           has-text? (some (comp seq layout/block-text val) (get-in o [:data :content]))
           o (cond-> o (and has-text? (not (frame? o))) (first-edit user-id))
-          o (stored o)]
+          o (render/render-object (stored o) (placeholder/render-context db (:file-id vk)))]
       ;; The plugins' content-changed hooks (the spelling plugin checks the
       ;; changed blocks once typing pauses).
       (hooks/run hooks/on-content-changed-hook
-                 (upd/update-object db (render/render-object o (placeholder/render-context db (:file-id vk))))
+                 (-> (upd/update-object db o) (grow-parent-shape (:file-id vk) o))
                  (:item-id o)))))
 
 ;; ---------------------------------------------------------------------------
