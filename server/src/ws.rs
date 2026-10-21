@@ -324,6 +324,11 @@ fn merge_presence(last: &mut Option<(Uuid, serde_json::Map<String, Value>)>, boa
 /// How long a connection may take to accept what is sent to it before it is
 /// let go (it reconnects and catches up).
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a connection may go without saying anything (clients ping every
+/// 30 seconds) before it is taken for gone: a socket that died without closing
+/// (a laptop asleep, a network dropped) would otherwise stay on its board, and
+/// its user would see their own old cursor as someone else's.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(100);
 /// At most this many events are taken at once, to be sent together.
 const BATCH: usize = 256;
 /// How often at most a socket looks again at everyone on its board (when its view moves).
@@ -553,8 +558,11 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
     if tx.send(Message::Text(hello.to_string().into())).await.is_err() {
         return;
     }
+    let idle = tokio::time::sleep(IDLE_TIMEOUT);
+    tokio::pin!(idle);
     loop {
         tokio::select! {
+            () = &mut idle => break,
             ev = sub.events.recv() => {
                 let mut ev = ev;
                 let mut closed = false;
@@ -659,6 +667,7 @@ async fn run(st: AppState, socket: WebSocket, workspace: Uuid, who: CurrentUser,
             }
             msg = rx.next() => {
                 let Some(Ok(msg)) = msg else { break };
+                idle.as_mut().reset(tokio::time::Instant::now() + IDLE_TIMEOUT);
                 let Message::Text(text) = msg else { continue };
                 // Half of a character (a lone UTF-16 surrogate escape, which no Rust string can
                 // hold) would make the whole message unreadable and the client's write lost: it

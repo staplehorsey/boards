@@ -782,6 +782,7 @@
     (smooth/kick!)))
 
 (defn- on-message [^js e]
+  (swap! state assoc :heard-at (js/Date.now))
   (let [at (smooth/now)
         ^js msg (js/JSON.parse (.-data e))]
     (case (.-type msg)
@@ -821,8 +822,9 @@
       ;; Everyone's latest presence on a board, gathered by the server (ours among it).
       ;; The presence near this client's view on its board, gathered by the
       ;; server; others' as who they are (server/src/presence.rs).
-      "presences" (let [me (:connection @state)
-                        others (remove #(= me (aget % "connection")) (aget msg "presences"))
+      "presences" (let [{me :connection past :past-connections} @state
+                        others (remove #(let [c (aget % "connection")] (or (= me c) (contains? past c)))
+                                       (aget msg "presences"))
                         watching (aget msg "watching")]
                     ;; How many watch in a crowd (this client among them, if it can't edit).
                     (when (number? watching)
@@ -900,7 +902,7 @@
     (swap! state assoc :socket socket)
     (set! (.-onopen socket)
           (fn []
-            (swap! state assoc :attempt 0)
+            (swap! state assoc :attempt 0 :heard-at (js/Date.now))
             ;; Catch up on what was missed while connecting, then write.
             (sync-since!)
             (flush!)))
@@ -908,7 +910,10 @@
     (set! (.-onclose socket)
           (fn []
             (when (identical? socket (:socket @state))
-              (swap! state assoc :socket nil :connection nil)
+              ;; (The connection is remembered: until the server lets it go, its presence
+              ;; would come back as someone else's.)
+              (swap! state (fn [s] (-> s (update :past-connections (fnil conj #{}) (:connection s))
+                                       (assoc :socket nil :connection nil))))
               (requeue-inflight!)
               (reset! presence-states {})
               (reset! presence-queue [])
@@ -934,13 +939,27 @@
     (.preventDefault e)
     (set! (.-returnValue e) "")))
 
+;; A socket that died without closing (the computer asleep, the network gone) says
+;; nothing, not even the answer to a ping: it is closed, and so reconnects.
+(def ^:private silent-ms 90000)
+
+(defn- ping! []
+  (let [{:keys [socket heard-at]} @state]
+    (if (and socket heard-at (> (- (js/Date.now) heard-at) silent-ms))
+      ;; (Its close event may be long in coming: it is let go of at once.)
+      (let [^js socket socket close (.-onclose socket)]
+        (set! (.-onmessage socket) nil)
+        (close)
+        (.close socket))
+      (send! {:type "ping"}))))
+
 (defn start!
   "Starts live sync for the store in `db` (just booted from `loaded`)."
   [db loaded]
   (remember-loaded! db loaded)
   (watch-store!)
   (connect!)
-  (js/setInterval #(send! {:type "ping"}) 30000)
+  (js/setInterval ping! 30000)
   (.addEventListener js/window "online" flush!)
   (.addEventListener js/window "beforeunload" warn-before-unload))
 
